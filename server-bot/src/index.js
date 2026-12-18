@@ -42,9 +42,9 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
-  // أزرار ونماذج التذاكر (Wicks-style)
+  // قائمة، أزرار، ونماذج التذاكر (Wicks-style)
   if (
-    (interaction.isButton() || interaction.isModalSubmit()) &&
+    (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) &&
     interaction.customId?.startsWith('ticket_')
   ) {
     return ticketCmd.handleComponent(interaction);
