@@ -19,7 +19,6 @@ import { registerAuditLogs } from './events/auditLogs.js';
 import * as buildCmd from './commands/build.js';
 import * as shiftCmd from './commands/shift.js';
 import * as vacationCmd from './commands/vacation.js';
-import * as vacationLogsCmd from './commands/vacation-logs.js';
 import * as ticketCmd from './commands/ticket.js';
 import * as musicCmd from './commands/music.js';
 
@@ -42,7 +41,6 @@ for (const cmd of [
   buildCmd,
   shiftCmd,
   vacationCmd,
-  vacationLogsCmd,
   ticketCmd,
   musicCmd,
 ]) {
@@ -193,29 +191,43 @@ async function handleVacationButton(interaction) {
   record.reviewedAt = new Date().toISOString();
   saveStore(store);
 
-  const statusText =
-    record.status === 'approved'
-      ? 'تمت الموافقة من الإدارة العليا ✅'
-      : 'تم الرفض من الإدارة العليا ❌';
+  const isApproved = record.status === 'approved';
+  const statusHeadline = isApproved
+    ? 'تمت الموافقة على طلب إجازتك ✅'
+    : 'تم رفض طلب إجازتك ❌';
+
+  const resultEmbed = new EmbedBuilder()
+    .setColor(isApproved ? 0x57f287 : 0xed4245)
+    .setTitle(`🏖️ طلب إجازة #${id}`)
+    .setDescription(
+      [
+        `## ${statusHeadline}`,
+        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
+        record.reason ? `**السبب:** ${record.reason}` : null,
+        record.duration ? `**مدة الإجازة:** ${record.duration}` : null,
+        `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .setTimestamp();
 
   await interaction.update({
-    embeds: [
-      new EmbedBuilder()
-        .setColor(record.status === 'approved' ? 0x57f287 : 0xed4245)
-        .setDescription(
-          [
-            `# طلب إجازة #${id}`,
-            `## الحالة: ${statusText}`,
-            record.userId ? `**مقدم الطلب:** <@${record.userId}>` : null,
-            record.reason ? `**السبب:** ${record.reason}` : null,
-            `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
-          ]
-            .filter(Boolean)
-            .join('\n')
-        ),
-    ],
+    embeds: [resultEmbed],
     components: [],
   });
+
+  if (record.channelId && interaction.channelId !== record.channelId) {
+    const ticketCh = interaction.guild?.channels.cache.get(record.channelId);
+    if (ticketCh?.isTextBased()) {
+      await ticketCh
+        .send({
+          content: record.userId ? `<@${record.userId}>` : undefined,
+          embeds: [resultEmbed],
+        })
+        .catch(() => {});
+    }
+  }
 }
 
 client.on('interactionCreate', async (interaction) => {
@@ -234,6 +246,15 @@ client.on('interactionCreate', async (interaction) => {
       interaction.customId?.startsWith('ticket_')
     ) {
       await ticketCmd.handleComponent(interaction);
+      return;
+    }
+
+    if (
+      (interaction.isButton() || interaction.isModalSubmit()) &&
+      (interaction.customId === 'vac_open_modal' ||
+        interaction.customId === 'vac_submit_modal')
+    ) {
+      await vacationCmd.handleVacationComponent(interaction);
       return;
     }
 
