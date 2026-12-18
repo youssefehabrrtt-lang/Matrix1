@@ -134,7 +134,7 @@ function buildPanelEmbed() {
 
   return new EmbedBuilder()
     .setColor(getPanelColor())
-    .setTitle('🎟️ نظام التذاكر')
+    .setTitle('🎫 نظام التذاكر')
     .setDescription(
       [
         'اختر القسم المناسب من القائمة بالأسفل لفتح التذكرة والبدء في الحديث مباشرة:',
@@ -260,32 +260,37 @@ export const data = new SlashCommandBuilder()
   );
 
 export async function execute(interaction) {
-  const subcommand = interaction.options.getSubcommand();
+  try {
+    const subcommand = interaction.options.getSubcommand();
 
-  if (subcommand === 'panel') {
-    const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
-    await targetChannel.send({
-      embeds: [buildPanelEmbed()],
-      components: buildPanelComponents(),
-    });
+    if (subcommand === 'panel') {
+      const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
+      await targetChannel.send({
+        embeds: [buildPanelEmbed()],
+        components: buildPanelComponents(),
+      });
 
-    return replyEphemeral(interaction, `✅ تم إرسال لوحة التذاكر في ${targetChannel}.`);
-  }
+      return replyEphemeral(interaction, `✅ تم إرسال لوحة التذاكر في ${targetChannel}.`);
+    }
 
-  if (subcommand === 'reset-counter') {
-    const startFrom = interaction.options.getInteger('start-from') ?? 0;
-    const current = resetTicketCounter(startFrom);
-    return replyEphemeral(
-      interaction,
-      `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`🎫-تيكت-${current + 1}\`).`
-    );
+    if (subcommand === 'reset-counter') {
+      const startFrom = interaction.options.getInteger('start-from') ?? 0;
+      const current = resetTicketCounter(startFrom);
+      return replyEphemeral(
+        interaction,
+        `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`ticket-${current + 1}\`).`
+      );
+    }
+  } catch (err) {
+    console.error('[TICKET EXECUTE ERROR]:', err);
+    return replyEphemeral(interaction, `❌ حدث خطأ في أمر التذاكر: ${err.message}`);
   }
 }
 
 async function createTicketChannel(interaction, typeKey) {
   const typeInfo = TICKET_TYPES[typeKey] || TICKET_TYPES.support;
   const ticketNumber = getNextTicketNumber();
-  const channelName = `🎫-تيكت-${ticketNumber}`;
+  const channelName = `ticket-${ticketNumber}`;
   const staffRoleId = getStaffRoleId();
 
   const permissionOverwrites = [
@@ -352,7 +357,7 @@ async function createTicketChannel(interaction, typeKey) {
   const ticketEmbed = new EmbedBuilder()
     .setColor(getPanelColor())
     .setAuthor({
-      name: `${typeInfo.emoji} ${typeInfo.label} — رقم #${ticketNumber}`,
+      name: `🎫 ${typeInfo.emoji} ${typeInfo.label} — تيكت #${ticketNumber}`,
       iconURL: avatarUrl,
     })
     .setDescription(
@@ -386,130 +391,135 @@ async function createTicketChannel(interaction, typeKey) {
 }
 
 export async function handleComponent(interaction) {
-  if (interaction.isStringSelectMenu() && interaction.customId === 'ticket_open_select') {
-    const selectedType = interaction.values?.[0] || 'support';
-    return createTicketChannel(interaction, selectedType);
-  }
-
-  if (!interaction.isButton()) return;
-
-  const ticketRecord = getTicketByChannelId(interaction.channelId);
-
-  if (interaction.customId === 'ticket_claim') {
-    if (!isStaff(interaction.member)) {
-      return replyEphemeral(interaction, '❌ هذا الزر مخصص للإدارة أو فريق الدعم فقط.');
+  try {
+    if (interaction.isStringSelectMenu() && interaction.customId === 'ticket_open_select') {
+      const selectedType = interaction.values?.[0] || 'support';
+      return await createTicketChannel(interaction, selectedType);
     }
 
-    if (ticketRecord?.claimedBy) {
-      return replyEphemeral(
-        interaction,
-        `⚠️ هذه التذكرة مستلمة بالفعل بواسطة <@${ticketRecord.claimedBy}>.`
-      );
-    }
+    if (!interaction.isButton()) return;
 
-    const updated = updateTicketRecord(interaction.channelId, {
-      claimedBy: interaction.user.id,
-      claimedTag: interaction.user.tag,
-    });
+    const ticketRecord = getTicketByChannelId(interaction.channelId);
 
-    await replyEphemeral(interaction, `✅ تم استلام التذكرة بواسطة <@${interaction.user.id}>.`);
+    if (interaction.customId === 'ticket_claim') {
+      if (!isStaff(interaction.member)) {
+        return replyEphemeral(interaction, '❌ هذا الزر مخصص للإدارة أو فريق الدعم فقط.');
+      }
 
-    if (interaction.message) {
-      const baseEmbed = interaction.message.embeds?.[0]
-        ? EmbedBuilder.from(interaction.message.embeds[0])
-        : new EmbedBuilder().setColor(getPanelColor());
+      if (ticketRecord?.claimedBy) {
+        return replyEphemeral(
+          interaction,
+          `⚠️ هذه التذكرة مستلمة بالفعل بواسطة <@${ticketRecord.claimedBy}>.`
+        );
+      }
 
-      baseEmbed.setDescription(
-        [
-          `تم استلام التذكرة بواسطة <@${interaction.user.id}>، تفضلوا بالمتابعة والحديث هنا.`,
-          '',
-          `**القسم:** ${updated?.typeLabel ?? 'تذكرة'}`,
-          `**رقم التذكرة:** #${updated?.number ?? ''}`,
-          `**صاحب التذكرة:** ${updated?.ownerId ? `<@${updated.ownerId}>` : 'غير معروف'}`,
-          `**المستلم:** <@${interaction.user.id}>`,
-          `**الحالة:** قيد المتابعة`,
-        ].join('\n')
-      );
-
-      await interaction.message.edit({
-        embeds: [baseEmbed],
-        components: buildTicketControlRows(updated),
+      const updated = updateTicketRecord(interaction.channelId, {
+        claimedBy: interaction.user.id,
+        claimedTag: interaction.user.tag,
       });
-    }
-    return;
-  }
 
-  if (interaction.customId === 'ticket_close_save') {
-    if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
-      return replyEphemeral(interaction, '❌ لا تملك صلاحية إغلاق هذه التذكرة.');
-    }
+      await replyEphemeral(interaction, `✅ تم استلام التذكرة بواسطة <@${interaction.user.id}>.`);
 
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (interaction.message) {
+        const baseEmbed = interaction.message.embeds?.[0]
+          ? EmbedBuilder.from(interaction.message.embeds[0])
+          : new EmbedBuilder().setColor(getPanelColor());
 
-    const attachment = await buildTranscriptAttachment(interaction.channel, ticketRecord);
-    updateTicketRecord(interaction.channelId, {
-      status: 'closed',
-      closedBy: interaction.user.id,
-      closedAt: new Date().toISOString(),
-    });
+        baseEmbed.setDescription(
+          [
+            `تم استلام التذكرة بواسطة <@${interaction.user.id}>، تفضلوا بالمتابعة والحديث هنا.`,
+            '',
+            `**القسم:** ${updated?.typeLabel ?? 'تذكرة'}`,
+            `**رقم التذكرة:** #${updated?.number ?? ''}`,
+            `**صاحب التذكرة:** ${updated?.ownerId ? `<@${updated.ownerId}>` : 'غير معروف'}`,
+            `**المستلم:** <@${interaction.user.id}>`,
+            `**الحالة:** قيد المتابعة`,
+          ].join('\n')
+        );
 
-    const logChannelId = getLogChannelId();
-    if (logChannelId) {
-      const logChannel = interaction.guild.channels.cache.get(logChannelId);
-      if (logChannel?.isTextBased()) {
-        const logEmbed = new EmbedBuilder()
-          .setColor(0xfee75c)
-          .setTitle(`📁 سجل التذكرة #${ticketRecord?.number ?? interaction.channel.name}`)
-          .setDescription(
-            [
-              `**القسم:** ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
-              `**صاحب التذكرة:** ${ticketRecord?.ownerId ? `<@${ticketRecord.ownerId}>` : 'غير معروف'}`,
-              `**أُغلقت بواسطة:** <@${interaction.user.id}>`,
-            ].join('\n')
-          )
-          .setTimestamp();
-
-        await logChannel.send({
-          embeds: [logEmbed],
-          files: [attachment],
+        await interaction.message.edit({
+          embeds: [baseEmbed],
+          components: buildTicketControlRows(updated),
         });
       }
+      return;
     }
 
-    if (ticketRecord?.ownerId) {
-      const owner = await interaction.client.users.fetch(ticketRecord.ownerId).catch(() => null);
-      if (owner) {
-        await owner
-          .send({
-            content: `تم إغلاق تذكرتك رقم **#${ticketRecord.number ?? ''}** وحفظ سجلها:`,
-            files: [attachment],
-          })
-          .catch(() => {});
+    if (interaction.customId === 'ticket_close_save') {
+      if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
+        return replyEphemeral(interaction, '❌ لا تملك صلاحية إغلاق هذه التذكرة.');
       }
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+      const attachment = await buildTranscriptAttachment(interaction.channel, ticketRecord);
+      updateTicketRecord(interaction.channelId, {
+        status: 'closed',
+        closedBy: interaction.user.id,
+        closedAt: new Date().toISOString(),
+      });
+
+      const logChannelId = getLogChannelId();
+      if (logChannelId) {
+        const logChannel = interaction.guild.channels.cache.get(logChannelId);
+        if (logChannel?.isTextBased()) {
+          const logEmbed = new EmbedBuilder()
+            .setColor(0xfee75c)
+            .setTitle(`📁 سجل التذكرة #${ticketRecord?.number ?? interaction.channel.name}`)
+            .setDescription(
+              [
+                `**القسم:** ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
+                `**صاحب التذكرة:** ${ticketRecord?.ownerId ? `<@${ticketRecord.ownerId}>` : 'غير معروف'}`,
+                `**أُغلقت بواسطة:** <@${interaction.user.id}>`,
+              ].join('\n')
+            )
+            .setTimestamp();
+
+          await logChannel.send({
+            embeds: [logEmbed],
+            files: [attachment],
+          });
+        }
+      }
+
+      if (ticketRecord?.ownerId) {
+        const owner = await interaction.client.users.fetch(ticketRecord.ownerId).catch(() => null);
+        if (owner) {
+          await owner
+            .send({
+              content: `تم إغلاق تذكرتك رقم **#${ticketRecord.number ?? ''}** وحفظ سجلها:`,
+              files: [attachment],
+            })
+            .catch(() => {});
+        }
+      }
+
+      await interaction.editReply({
+        content: '✅ تم حفظ السجل وإغلاق التذكرة. سيتم حذف التشانل خلال 3 ثوانٍ.',
+      });
+
+      setTimeout(() => {
+        interaction.channel?.delete().catch(() => {});
+      }, 3000);
+      return;
     }
 
-    await interaction.editReply({
-      content: '✅ تم حفظ السجل وإغلاق التذكرة. سيتم حذف التشانل خلال 3 ثوانٍ.',
-    });
+    if (interaction.customId === 'ticket_delete_channel') {
+      if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
+        return replyEphemeral(interaction, '❌ لا تملك صلاحية قفل وحذف التشانل.');
+      }
 
-    setTimeout(() => {
-      interaction.channel?.delete().catch(() => {});
-    }, 3000);
-    return;
-  }
+      updateTicketRecord(interaction.channelId, {
+        status: 'deleted',
+        closedBy: interaction.user.id,
+        closedAt: new Date().toISOString(),
+      });
 
-  if (interaction.customId === 'ticket_delete_channel') {
-    if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
-      return replyEphemeral(interaction, '❌ لا تملك صلاحية قفل وحذف التشانل.');
+      await replyEphemeral(interaction, '🔒 جاري قفل وحذف التشانل تماماً...');
+      await interaction.channel.delete().catch(() => {});
     }
-
-    updateTicketRecord(interaction.channelId, {
-      status: 'deleted',
-      closedBy: interaction.user.id,
-      closedAt: new Date().toISOString(),
-    });
-
-    await replyEphemeral(interaction, '🔒 جاري قفل وحذف التشانل تماماً...');
-    await interaction.channel.delete().catch(() => {});
+  } catch (err) {
+    console.error('[TICKET COMPONENT ERROR]:', err);
+    return replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ التفاعل: ${err.message}`);
   }
 }
