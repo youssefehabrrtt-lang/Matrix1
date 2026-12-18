@@ -135,10 +135,93 @@ async function executeAiModeration(message, modAction) {
     if (!targetMember.bannable) {
       return {
         ok: false,
-        summary: `لا أملك صلاحية كافية لعمل بان لـ <@${targetMember.id}>.`, }; }  await targetMember.ban({ reason: `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`, });  const store = loadStore(); if (!Array.isArray(store.aiModLogs)) store.aiModLogs = []; store.aiModLogs.push({ type: 'ban', targetId: targetMember.id, targetTag: targetMember.user.tag, moderatorId: message.author.id, moderatorTag: message.author.tag, reason: modAction.reason, createdAt: new Date().toISOString(), }); saveStore(store);  if (cfg.banLogChannelId) { const banCh = guild.channels.cache.get(cfg.banLogChannelId); if (banCh?.isTextBased()) { await banCh .send({ embeds: [ new EmbedBuilder() .setColor(0xed4245) .setTitle('🔨 لوج بان — شات AI') .setDescription( [ `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`, `**السبب:** ${modAction.reason}`,
-                    `**تم بواسطة:** <@${message.author.id}>`, ].join('\n') ) .setTimestamp(), ], }) .catch(() => {}); } }  return { ok: true, summary: `تم عمل بان لـ <@${targetMember.id}> بنجاح — السبب: ${modAction.reason}.`, }; }  const isSoft = modAction.type === 'soft_warn'; const store = loadStore(); if (!Array.isArray(store.warnings)) store.warnings = []; store.warnings.push({ severity: isSoft ? 'soft' : 'normal', targetId: targetMember.id, targetTag: targetMember.user.tag, moderatorId: message.author.id, moderatorTag: message.author.tag, reason: modAction.reason, createdAt: new Date().toISOString(), }); saveStore(store);  const targetLogChannelId = isSoft ? cfg.softWarnLogChannelId \vert{}\vert{} cfg.warnLogChannelId : cfg.warnLogChannelId;  if (targetLogChannelId) { const warnCh = guild.channels.cache.get(targetLogChannelId); if (warnCh?.isTextBased()) { await warnCh .send({ embeds: [ new EmbedBuilder() .setColor(isSoft ? 0xfee75c : 0xf59e0b) .setTitle( isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI' ) .setDescription( [ `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
+        summary: `لا أملك صلاحية كافية لعمل بان لـ <@${targetMember.id}>.`,
+      };
+    }
+
+    await targetMember.ban({
+      reason: `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`,
+    });
+
+    const store = loadStore();
+    if (!Array.isArray(store.aiModLogs)) store.aiModLogs = [];
+    store.aiModLogs.push({
+      type: 'ban',
+      targetId: targetMember.id,
+      targetTag: targetMember.user.tag,
+      moderatorId: message.author.id,
+      moderatorTag: message.author.tag,
+      reason: modAction.reason,
+      createdAt: new Date().toISOString(),
+    });
+    saveStore(store);
+
+    if (cfg.banLogChannelId) {
+      const banCh = guild.channels.cache.get(cfg.banLogChannelId);
+      if (banCh?.isTextBased()) {
+        await banCh
+          .send({
+            embeds: [
+              new EmbedBuilder()
+                .setColor(0xed4245)
+                .setTitle('🔨 لوج بان — شات AI')
+                .setDescription(
+                  [
+                    `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`,
+                    `**السبب:** ${modAction.reason}`,
+                    `**تم بواسطة:** <@${message.author.id}>`,
+                  ].join('\n')
+                )
+                .setTimestamp(),
+            ],
+          })
+          .catch(() => {});
+      }
+    }
+
+    return {
+      ok: true,
+      summary: `تم عمل بان لـ <@${targetMember.id}> بنجاح — السبب: ${modAction.reason}.`,
+    };
+  }
+
+  const isSoft = modAction.type === 'soft_warn';
+  const store = loadStore();
+  if (!Array.isArray(store.warnings)) store.warnings = [];
+  store.warnings.push({
+    severity: isSoft ? 'soft' : 'normal',
+    targetId: targetMember.id,
+    targetTag: targetMember.user.tag,
+    moderatorId: message.author.id,
+    moderatorTag: message.author.tag,
+    reason: modAction.reason,
+    createdAt: new Date().toISOString(),
+  });
+  saveStore(store);
+
+  const targetLogChannelId = isSoft
+    ? cfg.softWarnLogChannelId || cfg.warnLogChannelId
+    : cfg.warnLogChannelId;
+
+  if (targetLogChannelId) {
+    const warnCh = guild.channels.cache.get(targetLogChannelId);
+    if (warnCh?.isTextBased()) {
+      await warnCh
+        .send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(isSoft ? 0xfee75c : 0xf59e0b)
+              .setTitle(
+                isSoft
+                  ? '🟡 لوج سوفت وورن — شات AI'
+                  : '🚨 لوج تحذير — شات AI'
+              )
+              .setDescription(
+                [
+                  `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
                   `**العضو:** <@${targetMember.id}> (${targetMember.user.tag})`,
-                  `**السبب:** ${modAction.reason}`, `**تم بواسطة:** <@${message.author.id}>`,
+                  `**السبب:** ${modAction.reason}`,
+                  `**تم بواسطة:** <@${message.author.id}>`,
                 ].join('\n')
               )
               .setTimestamp(),
@@ -150,7 +233,48 @@ async function executeAiModeration(message, modAction) {
 
   return {
     ok: true,
-    summary: `تم تسجيل ${isSoft ? 'سوفت وورن' : 'تحذير'} لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`, }; }  function splitDiscordMessage(text, maxLen = 1950) { if (text.length <= maxLen) return [text]; const chunks = []; let start = 0; while (start < text.length) { let end = Math.min(start + maxLen, text.length); if (end < text.length) { const lastNewline = text.lastIndexOf('\n', end); if (lastNewline > start + 400) { end = lastNewline; } } chunks.push(text.slice(start, end)); start = end; } return chunks; }  async function registerSlashCommands(botClient) { if (!process.env.DISCORD_TOKEN) { console.warn('DISCORD_TOKEN is missing; skipping slash command registration.'); return; }  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN); const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());  if (process.env.GUILD_ID) { await rest.put( Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID), { body } ); console.log( `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.` ); } else { await rest.put(Routes.applicationCommands(botClient.user.id), { body }); console.log(`Registered ${body.length} global slash commands.`);
+    summary: `تم تسجيل ${isSoft ? 'سوفت وورن' : 'تحذير'} لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`,
+  };
+}
+
+function splitDiscordMessage(text, maxLen = 1950) {
+  if (text.length <= maxLen) return [text];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxLen, text.length);
+    if (end < text.length) {
+      const lastNewline = text.lastIndexOf('\n', end);
+      if (lastNewline > start + 400) {
+        end = lastNewline;
+      }
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+async function registerSlashCommands(botClient) {
+  if (!process.env.DISCORD_TOKEN) {
+    console.warn('DISCORD_TOKEN is missing; skipping slash command registration.');
+    return;
+  }
+
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());
+
+  if (process.env.GUILD_ID) {
+    await rest.put(
+      Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
+      { body }
+    );
+    console.log(
+      `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`
+    );
+  } else {
+    await rest.put(Routes.applicationCommands(botClient.user.id), { body });
+    console.log(`Registered ${body.length} global slash commands.`);
   }
 }
 
@@ -205,7 +329,14 @@ async function handleMusicButton(interaction) {
 
     const list = state.tracks
       .slice(0, 10)
-      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`) .join('\n');  return sendEphemeral(interaction, { embeds: [ new EmbedBuilder() .setColor(0x5865f2) .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
+      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`)
+      .join('\n');
+
+    return sendEphemeral(interaction, {
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
       ],
     });
   }
@@ -250,9 +381,14 @@ async function handleVacationButton(interaction) {
 
   const resultEmbed = new EmbedBuilder()
     .setColor(isApproved ? 0x57f287 : 0xed4245)
-    .setTitle(`🏖️ طلب إجازة #${id}`) .setDescription( [ `## ${statusHeadline}`,
-        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null, record.reason ? `**السبب:** ${record.reason}` : null,
-        record.duration ? `**مدة الإجازة:** ${record.duration}` : null, `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
+    .setTitle(`🏖️ طلب إجازة #${id}`)
+    .setDescription(
+      [
+        `## ${statusHeadline}`,
+        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
+        record.reason ? `**السبب:** ${record.reason}` : null,
+        record.duration ? `**مدة الإجازة:** ${record.duration}` : null,
+        `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
       ]
         .filter(Boolean)
         .join('\n')
@@ -269,7 +405,72 @@ async function handleVacationButton(interaction) {
     if (ticketCh?.isTextBased()) {
       await ticketCh
         .send({
-          content: record.userId ? `<@${record.userId}>` : undefined, embeds: [resultEmbed], }) .catch(() => {}); } } }  client.on('interactionCreate', async (interaction) => { try { if (interaction.isChatInputCommand()) { const cmd = client.commands.get(interaction.commandName); if (!cmd) return; await cmd.execute(interaction); return; }  if ( (interaction.isButton() \vert{}\vert{} interaction.isStringSelectMenu() \vert{}\vert{} interaction.isModalSubmit()) && interaction.customId?.startsWith('ticket_') ) { await ticketCmd.handleComponent(interaction); return; }  if ( (interaction.isButton() \vert{}\vert{} interaction.isModalSubmit()) && (interaction.customId === 'vac_open_modal' \vert{}\vert{} interaction.customId === 'vac_submit_modal') ) { await vacationCmd.handleVacationComponent(interaction); return; }  if (interaction.isButton()) { if (interaction.customId?.startsWith('music_')) { await handleMusicButton(interaction); return; }  if (interaction.customId?.startsWith('vac_')) { await handleVacationButton(interaction); } } } catch (error) { console.error('Interaction error:', error); if (interaction.isRepliable()) { await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch( () => {} ); } } });  client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));  client.on('messageCreate', async (message) => { handleTicketMessage(message);  if (!message.guild \vert{}\vert{} message.author?.bot) return;  const { aiChannelId } = getAiConfig(message.guild.id); const botMentionRegex = message.client.user ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
+          content: record.userId ? `<@${record.userId}>` : undefined,
+          embeds: [resultEmbed],
+        })
+        .catch(() => {});
+    }
+  }
+}
+
+client.on('interactionCreate', async (interaction) => {
+  try {
+    if (interaction.isChatInputCommand()) {
+      const cmd = client.commands.get(interaction.commandName);
+      if (!cmd) return;
+      await cmd.execute(interaction);
+      return;
+    }
+
+    if (
+      (interaction.isButton() ||
+        interaction.isStringSelectMenu() ||
+        interaction.isModalSubmit()) &&
+      interaction.customId?.startsWith('ticket_')
+    ) {
+      await ticketCmd.handleComponent(interaction);
+      return;
+    }
+
+    if (
+      (interaction.isButton() || interaction.isModalSubmit()) &&
+      (interaction.customId === 'vac_open_modal' ||
+        interaction.customId === 'vac_submit_modal')
+    ) {
+      await vacationCmd.handleVacationComponent(interaction);
+      return;
+    }
+
+    if (interaction.isButton()) {
+      if (interaction.customId?.startsWith('music_')) {
+        await handleMusicButton(interaction);
+        return;
+      }
+
+      if (interaction.customId?.startsWith('vac_')) {
+        await handleVacationButton(interaction);
+      }
+    }
+  } catch (error) {
+    console.error('Interaction error:', error);
+    if (interaction.isRepliable()) {
+      await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch(
+        () => {}
+      );
+    }
+  }
+});
+
+client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
+
+client.on('messageCreate', async (message) => {
+  handleTicketMessage(message);
+
+  if (!message.guild || message.author?.bot) return;
+
+  const { aiChannelId } = getAiConfig(message.guild.id);
+  const botMentionRegex = message.client.user
+    ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
     : null;
   const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
   const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
@@ -304,66 +505,35 @@ async function handleVacationButton(interaction) {
     let modSummary = '';
     if (modAction) {
       const execResult = await executeAiModeration(message, modAction);
-      modSummary = `\n\n${execResult.summary}`; }  const fullText = `${reply}${modSummary}`.trim(); const parts = splitDiscordMessage(fullText);  for (let i = 0; i < parts.length; i += 1) { if (i === 0) { await message.reply(parts[i]).catch(() => {}); } else { await message.channel.send(parts[i]).catch(() => {}); } } } catch (err) { console.error('[AI CHAT ERROR]:', err); await message .reply(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
+      modSummary = `\n\n${execResult.summary}`;
+    }
+
+    const fullText = `${reply}${modSummary}`.trim();
+    const parts = splitDiscordMessage(fullText);
+
+    for (let i = 0; i < parts.length; i += 1) {
+      if (i === 0) {
+        await message.reply(parts[i]).catch(() => {});
+      } else {
+        await message.channel.send(parts[i]).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.error('[AI CHAT ERROR]:', err);
+    await message
+      .reply(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
       .catch(() => {});
   }
 });
 
 client.once('clientReady', async (c) => {
-  console.log(`Logged in as ${c.user.tag}`); try { await registerSlashCommands(c); } catch (err) { console.error('Failed to register slash commands:', err); } });  startWebServer(); client.login(process.env.DISCORD_TOKEN); ```  ---  ### 2. ملف `src/services/AiService.js` (شات AI عربي + دعم `ban`, `warn`, `soft_warn`)  ```javascript const DEFAULT_MODEL = process.env.GEMINI_MODEL \vert{}\vert{} 'gemini-2.5-flash'; const MAX_HISTORY_TURNS = 10;  export class AiService { constructor() { this.histories = new Map(); }  getApiKey() { return ( process.env.GEMINI_API_KEY \vert{}\vert{} process.env.GOOGLE_API_KEY \vert{}\vert{} process.env.AI_API_KEY \vert{}\vert{} null ); }  isConfigured() { return Boolean(this.getApiKey()); }  clearHistory(key) { this.histories.delete(key); }  _getHistory(key) { if (!this.histories.has(key)) { this.histories.set(key, []); } return this.histories.get(key); }  async ask(key, userMessage, username = 'مستخدم', options = {}) { const apiKey = this.getApiKey(); if (!apiKey) { throw new Error('لم يتم ضبط مفتاح GEMINI_API_KEY في متغيرات البيئة.'); }  const canModerate = Boolean(options.canModerate); const history = this._getHistory(key);  const systemPrompt = [ 'أنت مساعد ذكاء اصطناعي داخل سيرفر ديسكورد. التزم دائماً بالرد باللغة العربية فقط مهما كانت لغة سؤال المستخدم أو الكلمات التي يكتبها. اجعل أسلوبك واضحاً، ودوداً، منظماً، ومباشراً دون تكلف أو إطالة مملة.', canModerate ? [ 'المستخدم الحالي يملك صلاحية تنفيذ إجراءات إدارية في السيرفر.', 'إذا طلب المستخدم بوضوح عمل بان (حظر/ban) أو تحذير (warn) أو سوفت وورن (soft warn / تحذير خفيف / تحذير شفوي) لشخص معين، أضف في نهاية ردك سطراً واحداً فقط بالصيغة التالية حرفياً بدون أقواس إضافية:', '[MOD_ACTION:{"type":"ban\vert{}warn\vert{}soft_warn","target":"معرف أو منشن أو اسم العضو","reason":"السبب"}]', 'إذا لم يطلب إجراءً إدارياً، فلا تضع [MOD_ACTION:...]. اجعل نص الرد العربي طبيعياً وواضحاً.', ].join('\n') : 'المستخدم الحالي لا يملك صلاحية تنفيذ أوامر إدارية (بان أو تحذير أو سوفت وورن). إذا طلب ذلك، اعتذر له بلطف وبالعربية فقط ولا تضع أي [MOD_ACTION:...].', ].join('\n\n');  const contents = [ ...history, { role: 'user', parts: [{ text: `[${username}]: ${userMessage}` }], }, ];  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      DEFAULT_MODEL
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', }, body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }], }, contents, generationConfig: { temperature: 0.5, maxOutputTokens: 1500, }, }), });  const data = await response.json().catch(() => null);  if (!response.ok) { const errMsg = data?.error?.message \vert{}\vert{} `فشل طلب الذكاء الاصطناعي (${response.status})`;
-      throw new Error(errMsg);
-    }
-
-    const rawText =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p?.text || '')
-        .join('')
-        .trim() || 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
-
-    let modAction = null;
-    let cleanReply = rawText;
-
-    const actionMatch = rawText.match(/\[MOD_ACTION:(\{[\s\S]*?\})\]/);
-    if (actionMatch && canModerate) {
-      try {
-        const parsed = JSON.parse(actionMatch[1]);
-        if (
-          parsed &&
-          ['ban', 'warn', 'soft_warn'].includes(parsed.type) &&
-          parsed.target
-        ) {
-          modAction = {
-            type: parsed.type,
-            target: String(parsed.target).trim(),
-            reason: String(parsed.reason || 'لم يُذكر سبب').trim(),
-          };
-        }
-      } catch {
-        modAction = null;
-      }
-      cleanReply = rawText.replace(actionMatch[0], '').trim();
-    }
-
-    history.push(
-      {
-        role: 'user',
-        parts: [{ text: `[${username}]:${userMessage}` }],
-      },
-      {
-        role: 'model',
-        parts: [{ text: cleanReply || rawText }],
-      }
-    );
-
-    if (history.length > MAX_HISTORY_TURNS * 2) {
-      history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
-    }
-
-    return {
-      reply: cleanReply || 'تم تنفيذ الطلب بنجاح.',
-      modAction,
-    };
+  console.log(`Logged in as ${c.user.tag}`);
+  try {
+    await registerSlashCommands(c);
+  } catch (err) {
+    console.error('Failed to register slash commands:', err);
   }
-}
+});
+
+startWebServer();
+client.login(process.env.DISCORD_TOKEN);
