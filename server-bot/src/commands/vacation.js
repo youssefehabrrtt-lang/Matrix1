@@ -21,7 +21,7 @@ import {
 const DEFAULT_VACATION_BANNER =
   process.env.VACATION_BANNER_URL ||
   process.env.TICKET_BANNER_URL ||
-  'https://cdn.discordapp.com/attachments/1572375680455417999/1583531764377456792/Gemini_Generated_Image_995a0da61139a497.jpeg?ex=6b26ba61&is=6b2568e1&hm=7992f33fe480b0d2df700e0f93ff1aaa3a88b29929d504012128aef0733b4e62';
+  'https://cdn.discordapp.com/attachments/1572375680455417999/1583553694367219712/Gemini_Generated_Image_54b56726152f2fe1.jpeg?ex=6b26cecd&is=6b257d4d&hm=8226319e9cd8b540cc07a73bebf7cdf76f45809ba729d81a7bb3bf9bb74ed55f';
 
 function getVacationColor() {
   const raw =
