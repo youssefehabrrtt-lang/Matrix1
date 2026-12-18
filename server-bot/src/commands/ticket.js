@@ -7,11 +7,15 @@ import {
   StringSelectMenuBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   MessageFlags,
   AttachmentBuilder,
 } from 'discord.js';
 import {
   loadStore,
+  saveStore,
   getNextTicketNumber,
   resetTicketCounter,
   createTicketRecord,
@@ -64,6 +68,13 @@ const TICKET_TYPES = {
     emoji: '🛠️',
     description: 'افتح تذكرة للتحدث مع الدعم الفني',
     welcomeNote: 'تفضل بشرح مشكلتك أو سؤالك وسيتواصل معك فريق الدعم هنا.',
+  },
+  vacation: {
+    id: 'vacation',
+    label: 'إجازة',
+    emoji: '🏖️',
+    description: 'تقديم طلب إجازة رسمي وتحديد السبب بانتظار الإدارة العليا',
+    welcomeNote: 'يرجى توضيح سبب طلب الإجازة بوضوح وانتظار قرار الإدارة العليا.',
   },
 };
 
@@ -385,90 +396,3 @@ async function createTicketChannel(interaction, typeKey) {
     {
       id: interaction.guild.roles.everyone.id,
       deny: [PermissionFlagsBits.ViewChannel],
-    },
-    {
-      id: interaction.user.id,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.AttachFiles,
-        PermissionFlagsBits.EmbedLinks,
-      ],
-    },
-    {
-      id: interaction.client.user.id,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ManageChannels,
-        PermissionFlagsBits.ReadMessageHistory,
-      ],
-    },
-  ];
-
-  if (staffRoleId) {
-    permissionOverwrites.push({
-      id: staffRoleId,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.AttachFiles,
-      ],
-    });
-  }
-
-  const ticketChannel = await interaction.guild.channels.create({
-    name: channelName,
-    type: ChannelType.GuildText,
-    permissionOverwrites,
-  });
-
-  const avatarUrl = interaction.user.displayAvatarURL({ extension: 'png', size: 256 });
-
-  const record = createTicketRecord({
-    number: ticketNumber,
-    channelId: ticketChannel.id,
-    guildId: interaction.guildId,
-    ownerId: interaction.user.id,
-    ownerTag: interaction.user.tag,
-    type: typeInfo.id,
-    typeLabel: typeInfo.label,
-    claimedBy: null,
-    claimedTag: null,
-    status: 'open',
-    logNote: 'تم فتح التذكرة',
-    messages: [],
-    createdAt: new Date().toISOString(),
-  });
-
-  const ticketEmbed = new EmbedBuilder()
-    .setColor(getPanelColor())
-    .setAuthor({
-      name: `🎫 ${typeInfo.emoji} ${typeInfo.label} — تيكت #${ticketNumber}`,
-      iconURL: avatarUrl,
-    })
-    .setDescription(
-      [
-        `مرحباً <@${interaction.user.id}>، ${typeInfo.welcomeNote}`,
-        '',
-        `**القسم:** ${typeInfo.label}`,
-        `**رقم التذكرة:** #${ticketNumber}`,
-        `**صاحب التذكرة:** <@${interaction.user.id}>`,
-        `**الحالة:** مفتوحة`,
-      ].join('\n')
-    )
-    .setThumbnail(avatarUrl)
-    .setImage(getBannerUrl())
-    .setTimestamp();
-
-  await ticketChannel.send({
-    embeds: [ticketEmbed],
-    components: buildTicketControlRows(record),
-  });
-
-  const logChannelId = getLogChannelId();
-  if (logChannelId) {
-    const logChannel = interaction.guild.channels.cache.get(logChannelId);
-    if (logChannel?.isTextBased()) {
