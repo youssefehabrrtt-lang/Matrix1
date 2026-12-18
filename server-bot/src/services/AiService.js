@@ -1,37 +1,32 @@
 import { GoogleGenAI } from '@google/genai';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const REQUEST_TIMEOUT_MS = 15000;
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const REQUEST_TIMEOUT_MS = 12000;
 const MAX_HISTORY_TURNS = 4;
-const MAX_RETRIES = 2;
+const MAX_RETRIES = 1;
+const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 ساعة
 
 function isTransientError(err) {
   const status = Number(err?.status || err?.statusCode || 0);
-  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
-    return true;
-  }
+  if ([429, 500, 502, 503, 504].includes(status)) return true;
 
   const name = String(err?.name || '');
   const msg = String(err?.message || '').toLowerCase();
   return (
     name.includes('Timeout') ||
     name.includes('Abort') ||
-    msg.includes('503') ||
-    msg.includes('unavailable') ||
-    msg.includes('high demand') ||
-    msg.includes('timed out') ||
-    msg.includes('timeout') ||
-    msg.includes('aborted') ||
-    msg.includes('fetch failed') ||
-    msg.includes('econnreset') ||
-    msg.includes('etimedout') ||
-    msg.includes('network')
+    /429|503|unavailable|high demand|timed out|timeout|aborted|fetch failed|econnreset|etimedout|network/.test(msg)
   );
+}
+
+function normalizeCacheKey(text, canModerate) {
+  return `${canModerate ? 'mod' : 'std'}:${String(text || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
 }
 
 export class AiService {
   constructor() {
     this.histories = new Map();
+    this.cache = new Map();
     this._client = null;
     this._cachedKey = null;
   }
@@ -46,20 +41,17 @@ export class AiService {
   }
 
   isConfigured() {
-    return Boolean(this.getApiKey());
+    return Boolean(this.getApiKey() || process.env.FALLBACK_API_KEY);
   }
 
   _getClient() {
     const apiKey = this.getApiKey();
-    if (!apiKey) {
-      throw new Error('لم يتم ضبط مفتاح GEMINI_API_KEY في متغيرات البيئة.');
-    }
+    if (!apiKey) return null;
 
     if (!this._client || this._cachedKey !== apiKey) {
       this._client = new GoogleGenAI({ apiKey });
       this._cachedKey = apiKey;
     }
-
     return this._client;
   }
 
@@ -74,19 +66,37 @@ export class AiService {
     return this.histories.get(key);
   }
 
+  _getCached(key) {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      this.cache.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  _setCached(key, value) {
+    if (this.cache.size > 500) {
+      const firstKey = this.cache.keys().next().value;
+      this.cache.delete(firstKey);
+    }
+    this.cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+
   _buildSystemPrompt(canModerate) {
     return canModerate
       ? 'أجب بالعربية فقط بإيجاز ووضوح وسرعة. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
       : 'أجب بالعربية فقط بإيجاز ووضوح وسرعة. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
   }
 
-  async _generateWithRetry(ai, contents, systemInstruction) {
+  async _generateGemini(ai, contents, systemInstruction) {
     const payload = {
       model: DEFAULT_MODEL,
       contents,
       config: {
         systemInstruction,
-        maxOutputTokens: 700,
+        maxOutputTokens: 450,
       },
     };
 
@@ -97,28 +107,60 @@ export class AiService {
         const response = await ai.models.generateContent(payload, {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        console.log(`[AI TIMING generateContent]: ${Date.now() - startedAt}ms (attempt ${attempt + 1})`);
-        return response;
+        console.log(`[AI TIMING gemini]: ${Date.now() - startedAt}ms (attempt ${attempt + 1})`);
+        return String(response?.text || '').trim();
       } catch (err) {
         lastErr = err;
-        console.warn(
-          `[AI ATTEMPT ${attempt + 1} FAILED in ${Date.now() - startedAt}ms]:`,
-          err?.status || err?.name || err?.message
-        );
-        if (!isTransientError(err) || attempt === MAX_RETRIES) {
-          throw err;
-        }
-        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        console.warn(`[AI GEMINI ATTEMPT ${attempt + 1} FAILED]:`, err?.status || err?.message);
+        if (!isTransientError(err) || attempt === MAX_RETRIES) throw err;
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
       }
     }
     throw lastErr;
   }
 
+  async _generateFallback(promptText, systemInstruction) {
+    const apiKey = process.env.FALLBACK_API_KEY;
+    const baseUrl = process.env.FALLBACK_BASE_URL;
+    const model = process.env.FALLBACK_MODEL;
+    if (!apiKey || !baseUrl || !model) return null;
+
+    const startedAt = Date.now();
+    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 450,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: promptText },
+        ],
+      }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Fallback HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    console.log(`[AI TIMING fallback]: ${Date.now() - startedAt}ms`);
+    return String(data?.choices?.[0]?.message?.content || '').trim();
+  }
+
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
-    const ai = this._getClient();
     const canModerate = Boolean(options.canModerate);
     const systemPrompt = this._buildSystemPrompt(canModerate);
     const history = this._getHistory(key);
+
+    const cacheKey = normalizeCacheKey(userMessage, canModerate);
+    const cached = history.length === 0 ? this._getCached(cacheKey) : null;
+    if (cached) {
+      return { reply: cached, modAction: null };
+    }
 
     const recent = history.slice(-(MAX_HISTORY_TURNS * 2));
     const transcript = recent
@@ -129,11 +171,19 @@ export class AiService {
       ? `${transcript}\n[${username}]: ${userMessage}`
       : `[${username}]: ${userMessage}`;
 
-    const response = await this._generateWithRetry(ai, promptText, systemPrompt);
+    const ai = this._getClient();
+    let rawText = '';
 
-    const rawText =
-      String(response?.text || '').trim() ||
-      'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
+    try {
+      if (!ai) throw new Error('No Gemini key');
+      rawText = await this._generateGemini(ai, promptText, systemPrompt);
+    } catch (err) {
+      const fallbackText = await this._generateFallback(promptText, systemPrompt).catch(() => null);
+      if (!fallbackText) throw err;
+      rawText = fallbackText;
+    }
+
+    rawText = rawText || 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
 
     let modAction = null;
     let cleanReply = rawText;
@@ -142,11 +192,7 @@ export class AiService {
     if (actionMatch && canModerate) {
       try {
         const parsed = JSON.parse(actionMatch[1]);
-        if (
-          parsed &&
-          ['ban', 'warn', 'soft_warn'].includes(parsed.type) &&
-          parsed.target
-        ) {
+        if (parsed && ['ban', 'warn', 'soft_warn'].includes(parsed.type) && parsed.target) {
           modAction = {
             type: parsed.type,
             target: String(parsed.target).trim(),
@@ -161,17 +207,15 @@ export class AiService {
 
     const finalReply = cleanReply || 'تم تنفيذ الطلب بنجاح.';
 
-    history.push(
-      { role: 'user', text: userMessage },
-      { role: 'model', text: finalReply }
-    );
+    history.push({ role: 'user', text: userMessage }, { role: 'model', text: finalReply });
     if (history.length > MAX_HISTORY_TURNS * 2) {
       history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
     }
 
-    return {
-      reply: finalReply,
-      modAction,
-    };
+    if (history.length === 0 || recent.length === 0) {
+      this._setCached(cacheKey, finalReply);
+    }
+
+    return { reply: finalReply, modAction };
   }
 }
