@@ -22,7 +22,6 @@ const DEFAULT_VACATION_BANNER =
   process.env.VACATION_BANNER_URL ||
   process.env.TICKET_BANNER_URL ||
   'https://cdn.discordapp.com/attachments/1572375680455417999/1583553694367219712/Gemini_Generated_Image_54b56726152f2fe1.jpeg?ex=6b26cecd&is=6b257d4d&hm=8226319e9cd8b540cc07a73bebf7cdf76f45809ba729d81a7bb3bf9bb74ed55f';
-
 function getVacationColor() {
   const raw =
     process.env.VACATION_PANEL_COLOR ||
