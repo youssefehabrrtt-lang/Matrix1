@@ -3,7 +3,7 @@ import { SERVER_STRUCTURE } from '../config/structure.js';
 
 export const data = new SlashCommandBuilder()
   .setName('build')
-  .setDescription('بناء هيكل السيرفر الكامل بالرموز والفئات المحددة')
+  .setDescription('بناء هيكل السيرفر من structure.js')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction) {
@@ -21,40 +21,30 @@ export async function execute(interaction) {
     const categoryName = cat.category || cat.name;
     if (!categoryName) continue;
 
-    const categoryChannel = await guild.channels.create({
+    const parent = await guild.channels.create({
       name: categoryName,
       type: ChannelType.GuildCategory,
     });
     created++;
 
-    const textChannels = cat.channels || cat.text || [];
-    for (const ch of textChannels) {
+    for (const ch of cat.channels || cat.text || []) {
       const name = typeof ch === 'string' ? ch : ch.name;
       if (!name) continue;
-      await guild.channels.create({
-        name,
-        type: ChannelType.GuildText,
-        parent: categoryChannel.id,
-      });
+      await guild.channels.create({ name, type: ChannelType.GuildText, parent: parent.id });
       created++;
     }
 
-    const voiceChannels = cat.voice || [];
-    for (const vc of voiceChannels) {
+    for (const vc of cat.voice || []) {
       const name = typeof vc === 'string' ? vc : vc.name;
       if (!name) continue;
-      await guild.channels.create({
-        name,
-        type: ChannelType.GuildVoice,
-        parent: categoryChannel.id,
-      });
+      await guild.channels.create({ name, type: ChannelType.GuildVoice, parent: parent.id });
       created++;
     }
   }
 
   const embed = new EmbedBuilder()
     .setColor(0x2ecc71)
-    .setDescription(`# تم بناء السيرفر\n## العدد الإجمالي للقنوات والفئات: ${created}`);
+    .setDescription(`# تم بناء السيرفر\n## تم إنشاء ${created} عنصر`);
 
   if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
   await interaction.editReply({ embeds: [embed] });
