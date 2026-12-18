@@ -1,7 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const MAX_HISTORY_TURNS = 4;
 const MAX_RETRIES = 1;
 
 function isTimeoutOrNetworkError(err) {
@@ -22,7 +21,7 @@ function isTimeoutOrNetworkError(err) {
 
 export class AiService {
   constructor() {
-    this.histories = new Map();
+    this.lastInteractionIds = new Map();
     this._client = null;
     this._cachedKey = null;
   }
@@ -60,14 +59,7 @@ export class AiService {
   }
 
   clearHistory(key) {
-    this.histories.delete(key);
-  }
-
-  _getHistory(key) {
-    if (!this.histories.has(key)) {
-      this.histories.set(key, []);
-    }
-    return this.histories.get(key);
+    this.lastInteractionIds.delete(key);
   }
 
   async _createInteractionWithRetry(ai, payload) {
@@ -89,26 +81,26 @@ export class AiService {
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
     const ai = this._getClient();
     const canModerate = Boolean(options.canModerate);
-    const history = this._getHistory(key);
+    const previousInteractionId = this.lastInteractionIds.get(key) || undefined;
 
     const systemPrompt = canModerate
       ? 'أجب بالعربية فقط بإيجاز ووضوح. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
       : 'أجب بالعربية فقط بإيجاز ووضوح. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
 
-    const recentHistory = history.slice(-(MAX_HISTORY_TURNS * 2));
-    const transcriptText = recentHistory
-      .map((item) => `${item.role === 'user' ? 'المستخدم' : 'المساعد'}: ${item.text}`)
-      .join('\n');
-
-    const composedInput = transcriptText
-      ? `${transcriptText}\n[${username}]: ${userMessage}`
-      : `[${username}]: ${userMessage}`;
-
+    const startedAt = Date.now();
     const interaction = await this._createInteractionWithRetry(ai, {
       model: DEFAULT_MODEL,
       system_instruction: systemPrompt,
-      input: composedInput,
+      input: `[${username}]: ${userMessage}`,
+      ...(previousInteractionId
+        ? { previous_interaction_id: previousInteractionId }
+        : {}),
     });
+    console.log(`[AI TIMING]: took ${Date.now() - startedAt}ms`);
+
+    if (interaction?.id) {
+      this.lastInteractionIds.set(key, interaction.id);
+    }
 
     const outputsList = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
     const lastOutputText = outputsList.length
@@ -146,21 +138,6 @@ export class AiService {
         modAction = null;
       }
       cleanReply = rawText.replace(actionMatch[0], '').trim();
-    }
-
-    history.push(
-      {
-        role: 'user',
-        text: userMessage,
-      },
-      {
-        role: 'model',
-        text: cleanReply || rawText,
-      }
-    );
-
-    if (history.length > MAX_HISTORY_TURNS * 2) {
-      history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
     }
 
     return {
