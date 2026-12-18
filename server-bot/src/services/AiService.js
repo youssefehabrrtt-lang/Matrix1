@@ -1,15 +1,24 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const REQUEST_TIMEOUT_MS = 25000;
+const REQUEST_TIMEOUT_MS = 15000;
 const MAX_HISTORY_TURNS = 4;
+const MAX_RETRIES = 2;
 
-function isTimeoutOrNetworkError(err) {
+function isTransientError(err) {
+  const status = Number(err?.status || err?.statusCode || 0);
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+
   const name = String(err?.name || '');
   const msg = String(err?.message || '').toLowerCase();
   return (
     name.includes('Timeout') ||
     name.includes('Abort') ||
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
     msg.includes('timed out') ||
     msg.includes('timeout') ||
     msg.includes('aborted') ||
@@ -81,19 +90,28 @@ export class AiService {
       },
     };
 
-    try {
-      return await ai.models.generateContent(payload, {
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch (err) {
-      if (!isTimeoutOrNetworkError(err)) {
-        throw err;
+    let lastErr;
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+      const startedAt = Date.now();
+      try {
+        const response = await ai.models.generateContent(payload, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+        console.log(`[AI TIMING generateContent]: ${Date.now() - startedAt}ms (attempt ${attempt + 1})`);
+        return response;
+      } catch (err) {
+        lastErr = err;
+        console.warn(
+          `[AI ATTEMPT ${attempt + 1} FAILED in ${Date.now() - startedAt}ms]:`,
+          err?.status || err?.name || err?.message
+        );
+        if (!isTransientError(err) || attempt === MAX_RETRIES) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       }
-      console.warn('[AI RETRY generateContent]:', err.message);
-      return await ai.models.generateContent(payload, {
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
     }
+    throw lastErr;
   }
 
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
@@ -111,9 +129,7 @@ export class AiService {
       ? `${transcript}\n[${username}]: ${userMessage}`
       : `[${username}]: ${userMessage}`;
 
-    const startedAt = Date.now();
     const response = await this._generateWithRetry(ai, promptText, systemPrompt);
-    console.log(`[AI TIMING generateContent]: ${Date.now() - startedAt}ms`);
 
     const rawText =
       String(response?.text || '').trim() ||
