@@ -70,8 +70,8 @@ export class AiService {
       .join('\n');
 
     const composedInput = transcriptText
-      ? `التعليمات:\n${systemPrompt}\n\nسجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
-      : `التعليمات:\n${systemPrompt}\n\nالرسالة الحالية من [${username}]: ${userMessage}`;
+      ? `سجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
+      : `[${username}]: ${userMessage}`;
 
     const interaction = await ai.interactions.create({
       model: DEFAULT_MODEL,
@@ -79,14 +79,18 @@ export class AiService {
       input: composedInput,
     });
 
+    const outputsList = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
+    const lastOutputText = outputsList.length
+      ? outputsList[outputsList.length - 1]?.text || ''
+      : '';
+
     const rawText =
       (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) ||
-      (Array.isArray(interaction?.outputs)
-        ? interaction.outputs
-            .map((out) => out?.text || '')
-            .join('')
-            .trim()
-        : '') ||
+      lastOutputText.trim() ||
+      outputsList
+        .map((out) => out?.text || '')
+        .join('')
+        .trim() ||
       'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
 
     let modAction = null;
