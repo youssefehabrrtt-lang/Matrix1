@@ -1,0 +1,141 @@
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const MAX_HISTORY_TURNS = 10;
+
+export class AiService {
+  constructor() {
+    this.histories = new Map();
+  }
+
+  getApiKey() {
+    return (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.AI_API_KEY ||
+      null
+    );
+  }
+
+  isConfigured() {
+    return Boolean(this.getApiKey());
+  }
+
+  clearHistory(key) {
+    this.histories.delete(key);
+  }
+
+  _getHistory(key) {
+    if (!this.histories.has(key)) {
+      this.histories.set(key, []);
+    }
+    return this.histories.get(key);
+  }
+
+  async ask(key, userMessage, username = 'مستخدم', options = {}) {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw new Error('لم يتم ضبط مفتاح GEMINI_API_KEY في متغيرات البيئة.');
+    }
+
+    const canModerate = Boolean(options.canModerate);
+    const history = this._getHistory(key);
+
+    const systemPrompt = [
+      'أنت مساعد ذكاء اصطناعي داخل سيرفر ديسكورد. التزم دائماً بالرد باللغة العربية فقط مهما كانت لغة سؤال المستخدم أو الكلمات التي يكتبها. اجعل أسلوبك واضحاً، ودوداً، منظماً، ومباشراً دون تكلف أو إطالة مملة.',
+      canModerate
+        ? [
+            'المستخدم الحالي يملك صلاحية تنفيذ إجراءات إدارية في السيرفر.',
+            'إذا طلب المستخدم بوضوح عمل بان (حظر/ban) أو تحذير (warn) أو سوفت وورن (soft warn / تحذير خفيف / تحذير شفوي) لشخص معين، أضف في نهاية ردك سطراً واحداً فقط بالصيغة التالية حرفياً بدون أقواس إضافية:',
+            '[MOD_ACTION:{"type":"ban|warn|soft_warn","target":"معرف أو منشن أو اسم العضو","reason":"السبب"}]',
+            'إذا لم يطلب إجراءً إدارياً، فلا تضع [MOD_ACTION:...]. اجعل نص الرد العربي طبيعياً وواضحاً.',
+          ].join('\n')
+        : 'المستخدم الحالي لا يملك صلاحية تنفيذ أوامر إدارية (بان أو تحذير أو سوفت وورن). إذا طلب ذلك، اعتذر له بلطف وبالعربية فقط ولا تضع أي [MOD_ACTION:...].',
+    ].join('\n\n');
+
+    const contents = [
+      ...history,
+      {
+        role: 'user',
+        parts: [{ text: `[${username}]: ${userMessage}` }],
+      },
+    ];
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      DEFAULT_MODEL
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+        contents,
+        generationConfig: {
+          temperature: 0.5,
+          maxOutputTokens: 1500,
+        },
+      }),
+    });
+
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const errMsg =
+        data?.error?.message || `فشل طلب الذكاء الاصطناعي (${response.status})`;
+      throw new Error(errMsg);
+    }
+
+    const rawText =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || '')
+        .join('')
+        .trim() || 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
+
+    let modAction = null;
+    let cleanReply = rawText;
+
+    const actionMatch = rawText.match(/\[MOD_ACTION:(\{[\s\S]*?\})\]/);
+    if (actionMatch && canModerate) {
+      try {
+        const parsed = JSON.parse(actionMatch[1]);
+        if (
+          parsed &&
+          ['ban', 'warn', 'soft_warn'].includes(parsed.type) &&
+          parsed.target
+        ) {
+          modAction = {
+            type: parsed.type,
+            target: String(parsed.target).trim(),
+            reason: String(parsed.reason || 'لم يُذكر سبب').trim(),
+          };
+        }
+      } catch {
+        modAction = null;
+      }
+      cleanReply = rawText.replace(actionMatch[0], '').trim();
+    }
+
+    history.push(
+      {
+        role: 'user',
+        parts: [{ text: `[${username}]: ${userMessage}` }],
+      },
+      {
+        role: 'model',
+        parts: [{ text: cleanReply || rawText }],
+      }
+    );
+
+    if (history.length > MAX_HISTORY_TURNS * 2) {
+      history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
+    }
+
+    return {
+      reply: cleanReply || 'تم تنفيذ الطلب بنجاح.',
+      modAction,
+    };
+  }
+}
