@@ -4,6 +4,7 @@ import {
   GatewayIntentBits,
   Collection,
   EmbedBuilder,
+  PermissionFlagsBits,
   MessageFlags,
   REST,
   Routes,
@@ -18,6 +19,7 @@ import { registerAuditLogs } from './events/auditLogs.js';
 import * as buildCmd from './commands/build.js';
 import * as shiftCmd from './commands/shift.js';
 import * as vacationCmd from './commands/vacation.js';
+import * as vacationLogsCmd from './commands/vacation-logs.js';
 import * as ticketCmd from './commands/ticket.js';
 import * as musicCmd from './commands/music.js';
 
@@ -36,13 +38,41 @@ client.commands = new Collection();
 client.logger = new LoggerService(client);
 client.music = new MusicService();
 
-for (const cmd of [buildCmd, shiftCmd, vacationCmd, ticketCmd, musicCmd]) {
+for (const cmd of [
+  buildCmd,
+  shiftCmd,
+  vacationCmd,
+  vacationLogsCmd,
+  ticketCmd,
+  musicCmd,
+]) {
   if (cmd?.data?.name && typeof cmd.execute === 'function') {
     client.commands.set(cmd.data.name, cmd);
   }
 }
 
 registerAuditLogs(client, client.logger);
+
+function getUpperMgmtRoleId() {
+  return (
+    process.env.UPPER_MANAGEMENT_ROLE_ID ||
+    process.env.VACATION_APPROVER_ROLE_ID ||
+    process.env.TICKET_STAFF_ROLE_ID ||
+    null
+  );
+}
+
+function isUpperManagement(member) {
+  if (!member) return false;
+  if (
+    member.permissions?.has(PermissionFlagsBits.Administrator) ||
+    member.permissions?.has(PermissionFlagsBits.ManageGuild)
+  ) {
+    return true;
+  }
+  const roleId = getUpperMgmtRoleId();
+  return roleId ? member.roles?.cache?.has(roleId) : false;
+}
 
 async function registerSlashCommands(botClient) {
   if (!process.env.DISCORD_TOKEN) {
@@ -58,7 +88,9 @@ async function registerSlashCommands(botClient) {
       Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
       { body }
     );
-    console.log(`Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`);
+    console.log(
+      `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`
+    );
   } else {
     await rest.put(Routes.applicationCommands(botClient.user.id), { body });
     console.log(`Registered ${body.length} global slash commands.`);
@@ -139,27 +171,47 @@ async function handleMusicButton(interaction) {
 }
 
 async function handleVacationButton(interaction) {
+  if (!isUpperManagement(interaction.member)) {
+    return sendEphemeral(
+      interaction,
+      '❌ الموافقة أو الرفض على طلبات الإجازة مخصصة للإدارة العليا فقط.'
+    );
+  }
+
   const [, action, id] = interaction.customId.split('_');
   if (!id || (action !== 'approve' && action !== 'reject')) return;
 
   const store = loadStore();
-  const record = store.vacations?.find((v) => v.id === id);
+  const record = store.vacations?.find((v) => String(v.id) === String(id));
   if (!record) {
     return sendEphemeral(interaction, 'الطلب غير موجود.');
   }
 
   record.status = action === 'approve' ? 'approved' : 'rejected';
+  record.reviewedBy = interaction.user.id;
+  record.reviewedTag = interaction.user.tag;
+  record.reviewedAt = new Date().toISOString();
   saveStore(store);
 
   const statusText =
-    record.status === 'approved' ? 'تمت الموافقة ✅' : 'تم الرفض ❌';
+    record.status === 'approved'
+      ? 'تمت الموافقة من الإدارة العليا ✅'
+      : 'تم الرفض من الإدارة العليا ❌';
 
   await interaction.update({
     embeds: [
       new EmbedBuilder()
         .setColor(record.status === 'approved' ? 0x57f287 : 0xed4245)
         .setDescription(
-          `# طلب إجازة #${id}\n## الحالة: ${statusText}\nبواسطة <@${interaction.user.id}>`
+          [
+            `# طلب إجازة #${id}`,
+            `## الحالة: ${statusText}`,
+            record.userId ? `**مقدم الطلب:** <@${record.userId}>` : null,
+            record.reason ? `**السبب:** ${record.reason}` : null,
+            `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
+          ]
+            .filter(Boolean)
+            .join('\n')
         ),
     ],
     components: [],
