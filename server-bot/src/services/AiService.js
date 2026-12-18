@@ -1,9 +1,13 @@
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+import { GoogleGenAI } from '@google/genai';
+
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const MAX_HISTORY_TURNS = 10;
 
 export class AiService {
   constructor() {
     this.histories = new Map();
+    this._client = null;
+    this._cachedKey = null;
   }
 
   getApiKey() {
@@ -19,6 +23,20 @@ export class AiService {
     return Boolean(this.getApiKey());
   }
 
+  _getClient() {
+    const apiKey = this.getApiKey();
+    if (!apiKey) {
+      throw new Error('لم يتم ضبط مفتاح GEMINI_API_KEY في متغيرات البيئة.');
+    }
+
+    if (!this._client || this._cachedKey !== apiKey) {
+      this._client = new GoogleGenAI({ apiKey });
+      this._cachedKey = apiKey;
+    }
+
+    return this._client;
+  }
+
   clearHistory(key) {
     this.histories.delete(key);
   }
@@ -30,12 +48,15 @@ export class AiService {
     return this.histories.get(key);
   }
 
+  /**
+   * يرجع كائن:
+   * {
+   *   reply: string,
+   *   modAction: { type: 'ban' | 'warn' | 'soft_warn', target: string, reason: string } | null
+   * }
+   */
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
-    const apiKey = this.getApiKey();
-    if (!apiKey) {
-      throw new Error('لم يتم ضبط مفتاح GEMINI_API_KEY في متغيرات البيئة.');
-    }
-
+    const ai = this._getClient();
     const canModerate = Boolean(options.canModerate);
     const history = this._getHistory(key);
 
@@ -51,48 +72,29 @@ export class AiService {
         : 'المستخدم الحالي لا يملك صلاحية تنفيذ أوامر إدارية (بان أو تحذير أو سوفت وورن). إذا طلب ذلك، اعتذر له بلطف وبالعربية فقط ولا تضع أي [MOD_ACTION:...].',
     ].join('\n\n');
 
-    const contents = [
-      ...history,
-      {
-        role: 'user',
-        parts: [{ text: `[${username}]: ${userMessage}` }],
-      },
-    ];
+    const transcriptText = history
+      .map((item) => `${item.role === 'user' ? 'المستخدم' : 'المساعد'}: ${item.text}`)
+      .join('\n');
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      DEFAULT_MODEL
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const composedInput = transcriptText
+      ? `سجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
+      : `[${username}]: ${userMessage}`;
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.5,
-          maxOutputTokens: 1500,
-        },
-      }),
+    const interaction = await ai.interactions.create({
+      model: DEFAULT_MODEL,
+      systemInstruction: systemPrompt,
+      input: composedInput,
     });
 
-    const data = await response.json().catch(() => null);
-
-    if (!response.ok) {
-      const errMsg =
-        data?.error?.message || `فشل طلب الذكاء الاصطناعي (${response.status})`;
-      throw new Error(errMsg);
-    }
-
     const rawText =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p?.text || '')
-        .join('')
-        .trim() || 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
+      (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) ||
+      (Array.isArray(interaction?.outputs)
+        ? interaction.outputs
+            .map((out) => out?.text || '')
+            .join('')
+            .trim()
+        : '') ||
+      'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
 
     let modAction = null;
     let cleanReply = rawText;
@@ -121,11 +123,11 @@ export class AiService {
     history.push(
       {
         role: 'user',
-        parts: [{ text: `[${username}]: ${userMessage}` }],
+        text: `[${username}]: ${userMessage}`,
       },
       {
         role: 'model',
-        parts: [{ text: cleanReply || rawText }],
+        text: cleanReply || rawText,
       }
     );
 
