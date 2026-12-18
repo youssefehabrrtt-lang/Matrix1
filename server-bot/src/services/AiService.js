@@ -1,8 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const INTERACTION_TIMEOUT_MS = 15000;
-const FALLBACK_TIMEOUT_MS = 25000;
+const REQUEST_TIMEOUT_MS = 25000;
+const MAX_HISTORY_TURNS = 4;
 
 function isTimeoutOrNetworkError(err) {
   const name = String(err?.name || '');
@@ -22,7 +22,6 @@ function isTimeoutOrNetworkError(err) {
 
 export class AiService {
   constructor() {
-    this.lastInteractionIds = new Map();
     this.histories = new Map();
     this._client = null;
     this._cachedKey = null;
@@ -56,7 +55,6 @@ export class AiService {
   }
 
   clearHistory(key) {
-    this.lastInteractionIds.delete(key);
     this.histories.delete(key);
   }
 
@@ -69,53 +67,42 @@ export class AiService {
 
   _buildSystemPrompt(canModerate) {
     return canModerate
-      ? 'أجب بالعربية فقط بإيجاز ووضوح. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
-      : 'أجب بالعربية فقط بإيجاز ووضوح. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
+      ? 'أجب بالعربية فقط بإيجاز ووضوح وسرعة. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
+      : 'أجب بالعربية فقط بإيجاز ووضوح وسرعة. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
   }
 
-  async _askViaInteractions(ai, { key, userMessage, username, systemPrompt }) {
-    const previousInteractionId = this.lastInteractionIds.get(key) || undefined;
-    const startedAt = Date.now();
-
-    const interaction = await ai.interactions.create(
-      {
-        model: DEFAULT_MODEL,
-        system_instruction: systemPrompt,
-        input: `[${username}]: ${userMessage}`,
-        ...(previousInteractionId
-          ? { previous_interaction_id: previousInteractionId }
-          : {}),
+  async _generateWithRetry(ai, contents, systemInstruction) {
+    const payload = {
+      model: DEFAULT_MODEL,
+      contents,
+      config: {
+        systemInstruction,
+        maxOutputTokens: 700,
       },
-      {
-        signal: AbortSignal.timeout(INTERACTION_TIMEOUT_MS),
+    };
+
+    try {
+      return await ai.models.generateContent(payload, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (!isTimeoutOrNetworkError(err)) {
+        throw err;
       }
-    );
-
-    console.log(`[AI TIMING interactions]: ${Date.now() - startedAt}ms`);
-
-    if (interaction?.id) {
-      this.lastInteractionIds.set(key, interaction.id);
+      console.warn('[AI RETRY generateContent]:', err.message);
+      return await ai.models.generateContent(payload, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
     }
-
-    const outputsList = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
-    const lastOutputText = outputsList.length
-      ? outputsList[outputsList.length - 1]?.text || ''
-      : '';
-
-    return (
-      (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) ||
-      lastOutputText.trim() ||
-      outputsList
-        .map((out) => out?.text || '')
-        .join('')
-        .trim() ||
-      ''
-    );
   }
 
-  async _askViaGenerateContent(ai, { key, userMessage, username, systemPrompt }) {
+  async ask(key, userMessage, username = 'مستخدم', options = {}) {
+    const ai = this._getClient();
+    const canModerate = Boolean(options.canModerate);
+    const systemPrompt = this._buildSystemPrompt(canModerate);
     const history = this._getHistory(key);
-    const recent = history.slice(-6);
+
+    const recent = history.slice(-(MAX_HISTORY_TURNS * 2));
     const transcript = recent
       .map((item) => `${item.role === 'user' ? 'المستخدم' : 'المساعد'}: ${item.text}`)
       .join('\n');
@@ -125,59 +112,12 @@ export class AiService {
       : `[${username}]: ${userMessage}`;
 
     const startedAt = Date.now();
-    const response = await ai.models.generateContent(
-      {
-        model: DEFAULT_MODEL,
-        contents: promptText,
-        config: {
-          systemInstruction: systemPrompt,
-        },
-      },
-      {
-        signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
-      }
-    );
+    const response = await this._generateWithRetry(ai, promptText, systemPrompt);
+    console.log(`[AI TIMING generateContent]: ${Date.now() - startedAt}ms`);
 
-    console.log(`[AI TIMING generateContent fallback]: ${Date.now() - startedAt}ms`);
-
-    const text = String(response?.text || '').trim();
-    if (text) {
-      history.push({ role: 'user', text: userMessage }, { role: 'model', text });
-      if (history.length > 8) history.splice(0, history.length - 8);
-    }
-
-    return text;
-  }
-
-  async ask(key, userMessage, username = 'مستخدم', options = {}) {
-    const ai = this._getClient();
-    const canModerate = Boolean(options.canModerate);
-    const systemPrompt = this._buildSystemPrompt(canModerate);
-
-    let rawText = '';
-    try {
-      rawText = await this._askViaInteractions(ai, {
-        key,
-        userMessage,
-        username,
-        systemPrompt,
-      });
-    } catch (err) {
-      if (!isTimeoutOrNetworkError(err)) {
-        throw err;
-      }
-      console.warn('[AI INTERACTIONS TIMEOUT -> FALLBACK generateContent]:', err.message);
-      rawText = await this._askViaGenerateContent(ai, {
-        key,
-        userMessage,
-        username,
-        systemPrompt,
-      });
-    }
-
-    if (!rawText) {
-      rawText = 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
-    }
+    const rawText =
+      String(response?.text || '').trim() ||
+      'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
 
     let modAction = null;
     let cleanReply = rawText;
@@ -203,8 +143,18 @@ export class AiService {
       cleanReply = rawText.replace(actionMatch[0], '').trim();
     }
 
+    const finalReply = cleanReply || 'تم تنفيذ الطلب بنجاح.';
+
+    history.push(
+      { role: 'user', text: userMessage },
+      { role: 'model', text: finalReply }
+    );
+    if (history.length > MAX_HISTORY_TURNS * 2) {
+      history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
+    }
+
     return {
-      reply: cleanReply || 'تم تنفيذ الطلب بنجاح.',
+      reply: finalReply,
       modAction,
     };
   }
