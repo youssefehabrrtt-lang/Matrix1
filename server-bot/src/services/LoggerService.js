@@ -1,7 +1,5 @@
 import { EmbedBuilder } from 'discord.js';
 
-const BANNER_URL = process.env.BANNER_URL || '';
-
 export class LoggerService {
   constructor(client) {
     this.client = client;
@@ -18,7 +16,7 @@ export class LoggerService {
       .setTimestamp();
 
     if (fields.length) embed.addFields(fields);
-    if (BANNER_URL) embed.setImage(BANNER_URL);
+    if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
 
     await channel.send({ embeds: [embed] }).catch(() => null);
   }
