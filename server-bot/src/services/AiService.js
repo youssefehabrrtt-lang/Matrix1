@@ -1,7 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const MAX_HISTORY_TURNS = 10;
+const MAX_HISTORY_TURNS = 4;
+const REQUEST_TIMEOUT_MS = 25000;
 
 export class AiService {
   constructor() {
@@ -53,31 +54,29 @@ export class AiService {
     const canModerate = Boolean(options.canModerate);
     const history = this._getHistory(key);
 
-    const systemPrompt = [
-      'أنت مساعد ذكاء اصطناعي داخل سيرفر ديسكورد. التزم دائماً بالرد باللغة العربية فقط مهما كانت لغة سؤال المستخدم أو الكلمات التي يكتبها. اجعل أسلوبك واضحاً، ودوداً، منظماً، ومباشراً دون تكلف أو إطالة مملة.',
-      canModerate
-        ? [
-            'المستخدم الحالي يملك صلاحية تنفيذ إجراءات إدارية في السيرفر.',
-            'إذا طلب المستخدم بوضوح عمل بان (حظر/ban) أو تحذير (warn) أو سوفت وورن (soft warn / تحذير خفيف / تحذير شفوي) لشخص معين، أضف في نهاية ردك سطراً واحداً فقط بالصيغة التالية حرفياً بدون أقواس إضافية:',
-            '[MOD_ACTION:{"type":"ban|warn|soft_warn","target":"معرف أو منشن أو اسم العضو","reason":"السبب"}]',
-            'إذا لم يطلب إجراءً إدارياً، فلا تضع [MOD_ACTION:...]. اجعل نص الرد العربي طبيعياً وواضحاً.',
-          ].join('\n')
-        : 'المستخدم الحالي لا يملك صلاحية تنفيذ أوامر إدارية (بان أو تحذير أو سوفت وورن). إذا طلب ذلك، اعتذر له بلطف وبالعربية فقط ولا تضع أي [MOD_ACTION:...].',
-    ].join('\n\n');
+    const systemPrompt = canModerate
+      ? 'أجب بالعربية فقط بإيجاز ووضوح. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
+      : 'أجب بالعربية فقط بإيجاز ووضوح. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
 
-    const transcriptText = history
+    const recentHistory = history.slice(-(MAX_HISTORY_TURNS * 2));
+    const transcriptText = recentHistory
       .map((item) => `${item.role === 'user' ? 'المستخدم' : 'المساعد'}: ${item.text}`)
       .join('\n');
 
     const composedInput = transcriptText
-      ? `سجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
+      ? `${transcriptText}\n[${username}]: ${userMessage}`
       : `[${username}]: ${userMessage}`;
 
-    const interaction = await ai.interactions.create({
-      model: DEFAULT_MODEL,
-      system_instruction: systemPrompt,
-      input: composedInput,
-    });
+    const interaction = await ai.interactions.create(
+      {
+        model: DEFAULT_MODEL,
+        system_instruction: systemPrompt,
+        input: composedInput,
+      },
+      {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }
+    );
 
     const outputsList = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
     const lastOutputText = outputsList.length
@@ -120,7 +119,7 @@ export class AiService {
     history.push(
       {
         role: 'user',
-        text: `[${username}]: ${userMessage}`,
+        text: userMessage,
       },
       {
         role: 'model',
