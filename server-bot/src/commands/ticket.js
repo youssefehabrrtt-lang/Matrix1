@@ -17,10 +17,13 @@ const BANNER_URL = process.env.TICKET_BANNER_URL || '';
 const LOG_CHANNEL_ID = process.env.TICKET_LOG_CHANNEL_ID || '';
 const STAFF_ROLE_ID = process.env.TICKET_STAFF_ROLE_ID || '';
 const CATEGORY_ID = process.env.TICKET_CATEGORY_ID || '';
+const PANEL_CHANNEL_ID = process.env.TICKET_PANEL_CHANNEL_ID || '';
+const PANEL_COLOR = Number(process.env.TICKET_PANEL_COLOR || 0x5865f2);
 
 export const TICKET_TYPES = {
   support: {
     label: 'دعم فني',
+    emoji: '🛠️',
     description: 'فتح تذكرة للمساعدة وحل المشاكل التقنية',
     prefix: 'support',
     kind: 'ticket',
@@ -30,6 +33,7 @@ export const TICKET_TYPES = {
   },
   complaint: {
     label: 'شكوى',
+    emoji: '🚨',
     description: 'تقديم شكوى رسمية لمراجعتها بسرية من الإدارة',
     prefix: 'complaint',
     kind: 'modal',
@@ -43,6 +47,7 @@ export const TICKET_TYPES = {
   },
   ticket_apply: {
     label: 'تقديم على فريق التيكت',
+    emoji: '🎟️',
     description: 'الانضمام إلى فريق الدعم والتذاكر في Matrix',
     prefix: 'apply-ticket',
     kind: 'modal',
@@ -56,6 +61,7 @@ export const TICKET_TYPES = {
   },
   mod_apply: {
     label: 'تقديم مود',
+    emoji: '🛡️',
     description: 'التقديم على رتبة إشراف ومتابعة الشات',
     prefix: 'apply-mod',
     kind: 'modal',
@@ -69,6 +75,7 @@ export const TICKET_TYPES = {
   },
   admin_apply: {
     label: 'تقديم إداري',
+    emoji: '👑',
     description: 'التقديم على المناصب الإدارية والتنظيمية',
     prefix: 'apply-admin',
     kind: 'modal',
@@ -82,6 +89,7 @@ export const TICKET_TYPES = {
   },
   suggestion: {
     label: 'اقتراح / شراكة',
+    emoji: '💡',
     description: 'مناقشة فكرة جديدة أو طلب تعاون مع Matrix',
     prefix: 'idea',
     kind: 'ticket',
@@ -97,20 +105,31 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels);
 
 export function buildTicketPanelEmbed() {
-  const embed = new EmbedBuilder().setColor(0x2b2d31).setDescription(
-    [
-      '# مركز التذاكر — Matrix',
-      '## اختر القسم المناسب من القائمة بالأسفل',
-      '',
-      'نرحب بجميع المتقدمين والزوار في ماتريكس. يرجى قراءة الشروط بعناية قبل فتح التذكرة أو إرسال طلب التقديم.',
-      '',
-      '* **الجدية والوضوح:** الإجابة عن جميع الأسئلة بصدق ودقة.',
-      '* **منع التكرار:** عدم فتح أكثر من تذكرة في نفس القسم أو تكرار التقديم.',
-      '* **المراجعة:** تُراجع الطلبات والشكاوى من قِبل الإدارة المختصة.',
-      '',
-      '> نتمنى التوفيق للجميع.',
-    ].join('\n'),
-  );
+  const embed = new EmbedBuilder()
+    .setColor(PANEL_COLOR)
+    .setDescription(
+      [
+        '# 🎫 مركز التذاكر — MATRIX',
+        '## **الدعم الفني، الشكاوى، والتقديمات**',
+        '━━━━━━━━━━━━━━━━━━━━',
+        '**نرحب بجميع المتقدمين والزوار في ماتريكس.** يرجى قراءة الشروط بعناية قبل اختيار القسم المناسب من القائمة بالأسفل.',
+        '',
+        '### **الأقسام المتاحة**',
+        '* 🛠️ **دعم فني:** حل المشاكل التقنية والاستفسارات.',
+        '* 🚨 **شكوى:** إرسال شكوى رسمية بسرية للإدارة.',
+        '* 🎟️ **تقديم على فريق التيكت:** الانضمام لفريق الدعم.',
+        '* 🛡️ **تقديم مود:** إشراف ومتابعة الشات.',
+        '* 👑 **تقديم إداري:** المناصب الإدارية والتنظيمية.',
+        '* 💡 **اقتراح / شراكة:** أفكار جديدة أو تعاون.',
+        '',
+        '### **شروط مهمة**',
+        '* **الجدية والوضوح:** الإجابة عن جميع الأسئلة بصدق ودقة.',
+        '* **منع التكرار:** عدم فتح أكثر من تذكرة في نفس القسم.',
+        '* **المراجعة:** تُراجع الطلبات والشكاوى من قِبل الإدارة المختصة.',
+        '━━━━━━━━━━━━━━━━━━━━',
+        '> **سيتم التواصل مع المقبولين لاستكمال إجراءات القبول — بالتوفيق للجميع.**',
+      ].join('\n'),
+    );
 
   if (BANNER_URL) embed.setImage(BANNER_URL);
   return embed;
@@ -119,13 +138,14 @@ export function buildTicketPanelEmbed() {
 export function buildTicketPanelRows() {
   const options = Object.entries(TICKET_TYPES).map(([value, cfg]) => ({
     label: cfg.label,
+    emoji: cfg.emoji,
     description: cfg.description,
     value,
   }));
 
   const menu = new StringSelectMenuBuilder()
     .setCustomId('ticket_type_select')
-    .setPlaceholder('اختر نوع التذكرة أو التقديم...')
+    .setPlaceholder('✨ اختر نوع التذكرة أو التقديم من هنا...')
     .addOptions(options);
 
   return [new ActionRowBuilder().addComponents(menu)];
@@ -148,13 +168,17 @@ function buildTicketControlRows(claimedById = null) {
 }
 
 export async function execute(interaction) {
-  await interaction.channel.send({
+  const targetChannel = PANEL_CHANNEL_ID
+    ? await interaction.guild.channels.fetch(PANEL_CHANNEL_ID).catch(() => interaction.channel)
+    : interaction.channel;
+
+  await targetChannel.send({
     embeds: [buildTicketPanelEmbed()],
     components: buildTicketPanelRows(),
   });
 
   return interaction.reply({
-    content: 'تم إرسال لوحة التذاكر المنظمة بنجاح.',
+    content: `تم إرسال لوحة التذاكر في <#${targetChannel.id}>.`,
     ephemeral: true,
   });
 }
@@ -262,7 +286,7 @@ async function createTicketChannel(interaction, { type, answers = null }) {
   });
   saveStore(store);
 
-  const lines = [`# ${cfg.title}`, `## فتحها: <@${interaction.user.id}>`, ''];
+  const lines = [`# ${cfg.emoji} ${cfg.title}`, `## **فتحها:** <@${interaction.user.id}>`, ''];
 
   if (answers) {
     lines.push(
