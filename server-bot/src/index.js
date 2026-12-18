@@ -479,12 +479,14 @@ client.on('messageCreate', async (message) => {
 
   if (!message.guild || message.author?.bot) return;
 
+  const { aiChannelId } = getAiConfig(message.guild.id);
   const botMentionRegex = message.client.user
     ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
     : null;
   const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
+  const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
 
-  if (!isMentioned) return;
+  if (!isInAiChannel && !isMentioned) return;
 
   const cleanPrompt = botMentionRegex
     ? message.content.replace(botMentionRegex, '').trim()
@@ -498,6 +500,10 @@ client.on('messageCreate', async (message) => {
       .catch((err) => console.error('[AI CONFIG MSG ERROR]:', err));
     return;
   }
+
+  const typingTimer = setInterval(() => {
+    message.channel.sendTyping().catch(() => {});
+  }, 6000);
 
   try {
     await message.channel.sendTyping().catch(() => {});
@@ -539,6 +545,8 @@ client.on('messageCreate', async (message) => {
     await message.channel
       .send(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
       .catch((replyErr) => console.error('[AI ERROR REPLY FAILED]:', replyErr));
+  } finally {
+    clearInterval(typingTimer);
   }
 });
 
