@@ -5,6 +5,7 @@ import { MusicService } from './services/MusicService.js';
 import { loadStore, saveStore } from './services/store.js';
 import { startWebServer } from './web/server.js';
 import { handleMemberJoin } from './events/guildMemberAdd.js';
+import { handleTicketMessage } from './events/messageCreate.js';
 import * as buildCmd from './commands/build.js';
 import * as shiftCmd from './commands/shift.js';
 import * as vacationCmd from './commands/vacation.js';
@@ -16,6 +17,8 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
   ],
 });
 
@@ -59,6 +62,7 @@ client.on('interactionCreate', async (interaction) => {
 });
 
 client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
+client.on('messageCreate', (message) => handleTicketMessage(message));
 
 startWebServer();
 client.login(process.env.DISCORD_TOKEN);
