@@ -24,21 +24,45 @@ const DEFAULT_BANNER_URL =
 const TICKET_TYPES = {
   suggestion: {
     id: 'suggestion',
-    label: 'تذكرة اقتراح',
+    label: 'اقتراح',
     emoji: '💡',
-    description: 'مشاركة اقتراح لتطوير السيرفر أو الخدمات',
+    description: 'افتح تذكرة للتحدث حول اقتراحك مباشرة',
+    welcomeNote: 'تفضل بطرح اقتراحك أو التحدث مباشرة مع الإدارة هنا.',
   },
   partnership: {
     id: 'partnership',
     label: 'شراكة',
     emoji: '🤝',
-    description: 'التقديم على شراكة أو تعاون مشترك',
+    description: 'افتح تذكرة للتحدث بخصوص الشراكة والتعاون',
+    welcomeNote: 'تفضل بالتحدث مباشرة حول تفاصيل الشراكة المقترحة.',
+  },
+  mod: {
+    id: 'mod',
+    label: 'تقديم مود',
+    emoji: '🛡️',
+    description: 'افتح تذكرة للتحدث بخصوص التقديم على الإشراف (مود)',
+    welcomeNote: 'تفضل بالبدء في الحديث بخصوص التقديم على رتبة مود.',
+  },
+  ticket_team: {
+    id: 'ticket_team',
+    label: 'تقديم على فريق التيكت',
+    emoji: '🎟️',
+    description: 'افتح تذكرة للتحدث بخصوص الانضمام لفريق التذاكر',
+    welcomeNote: 'تفضل بالحديث مباشرة بخصوص التقديم على فريق التذاكر.',
+  },
+  complaint: {
+    id: 'complaint',
+    label: 'شكوى',
+    emoji: '📣',
+    description: 'افتح تذكرة للتحدث حول شكوى أو ملاحظة',
+    welcomeNote: 'تفضل بشرح شكواك أو التحدث مباشرة مع الإدارة بسرية ووضوح.',
   },
   support: {
     id: 'support',
-    label: 'فتح تذكرة',
-    emoji: '🎫',
-    description: 'التواصل مع الإدارة أو الدعم الفني',
+    label: 'دعم فني',
+    emoji: '🛠️',
+    description: 'افتح تذكرة للتحدث مع الدعم الفني',
+    welcomeNote: 'تفضل بشرح مشكلتك أو سؤالك وسيتواصل معك فريق الدعم هنا.',
   },
 };
 
@@ -83,7 +107,10 @@ function getLogChannelId() {
 
 function isStaff(member) {
   if (!member) return false;
-  if (member.permissions?.has(PermissionFlagsBits.Administrator) || member.permissions?.has(PermissionFlagsBits.ManageChannels)) {
+  if (
+    member.permissions?.has(PermissionFlagsBits.Administrator) ||
+    member.permissions?.has(PermissionFlagsBits.ManageChannels)
+  ) {
     return true;
   }
   const staffRoleId = getStaffRoleId();
@@ -101,16 +128,18 @@ async function replyEphemeral(interaction, payload) {
 }
 
 function buildPanelEmbed() {
+  const typesLines = Object.values(TICKET_TYPES).map(
+    (t) => `• ${t.emoji} **${t.label}:** ${t.description}`
+  );
+
   return new EmbedBuilder()
     .setColor(getPanelColor())
     .setTitle('🎟️ نظام التذاكر')
     .setDescription(
       [
-        'اختر نوع التذكرة المناسب من القائمة بالأسفل لفتح تذكرة جديدة:',
+        'اختر القسم المناسب من القائمة بالأسفل لفتح التذكرة والبدء في الحديث مباشرة:',
         '',
-        '• **تذكرة اقتراح:** لإرسال اقتراحاتك وأفكارك.',
-        '• **شراكة:** لطلبات الشراكة والتعاون.',
-        '• **فتح تذكرة:** للاستفسارات والدعم العام.',
+        ...typesLines,
       ].join('\n')
     )
     .setImage(getBannerUrl())
@@ -120,7 +149,7 @@ function buildPanelEmbed() {
 function buildPanelComponents() {
   const selectMenu = new StringSelectMenuBuilder()
     .setCustomId('ticket_open_select')
-    .setPlaceholder('اختر نوع التذكرة...')
+    .setPlaceholder('اختر نوع التذكرة لبدء الحديث...')
     .addOptions(
       Object.values(TICKET_TYPES).map((type) => ({
         label: type.label,
@@ -159,26 +188,38 @@ function buildTicketControlRows(ticketRecord) {
 }
 
 async function buildTranscriptAttachment(channel, ticketRecord) {
-  const messages = await channel.messages.fetch({ limit: 100 });
-  const sorted = [...messages.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+  const storedMessages = Array.isArray(ticketRecord?.messages) ? ticketRecord.messages : [];
+  let lines = [];
+
+  if (storedMessages.length > 0) {
+    lines = storedMessages.map((msg) => {
+      const time = msg.timestamp ? new Date(msg.timestamp).toLocaleString('ar-EG') : '';
+      const attachments = Array.isArray(msg.attachments) && msg.attachments.length
+        ? ` [مرفقات: ${msg.attachments.join(', ')}]`
+        : '';
+      return `[${time}] ${msg.authorTag || msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
+    });
+  } else {
+    const messages = await channel.messages.fetch({ limit: 100 });
+    const sorted = [...messages.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    lines = sorted.map((msg) => {
+      const time = new Date(msg.createdTimestamp).toLocaleString('ar-EG');
+      const attachments = msg.attachments.size
+        ? ` [مرفقات: ${[...msg.attachments.values()].map((a) => a.url).join(', ')}]`
+        : '';
+      return `[${time}] ${msg.author?.tag ?? msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
+    });
+  }
 
   const header = [
     `سجل التذكرة رقم: #${ticketRecord?.number ?? 'غير معروف'}`,
-    `النوع: ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
+    `القسم: ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
     `صاحب التذكرة: ${ticketRecord?.ownerTag ?? ticketRecord?.ownerId ?? 'غير معروف'}`,
     `المستلم: ${ticketRecord?.claimedTag ?? (ticketRecord?.claimedBy ? `<@${ticketRecord.claimedBy}>` : 'لم يتم الاستلام')}`,
     `تاريخ الحفظ: ${new Date().toISOString()}`,
     '====================================================',
     '',
   ].join('\n');
-
-  const lines = sorted.map((msg) => {
-    const time = new Date(msg.createdTimestamp).toLocaleString('ar-EG');
-    const attachments = msg.attachments.size
-      ? ` [مرفقات: ${[...msg.attachments.values()].map((a) => a.url).join(', ')}]`
-      : '';
-    return `[${time}] ${msg.author?.tag ?? msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
-  });
 
   const content = header + (lines.length ? lines.join('\n') : 'لا توجد رسائل مسجلة.');
   return new AttachmentBuilder(Buffer.from(content, 'utf8'), {
@@ -301,6 +342,7 @@ async function createTicketChannel(interaction, typeKey) {
     claimedBy: null,
     claimedTag: null,
     status: 'open',
+    messages: [],
     createdAt: new Date().toISOString(),
   });
 
@@ -312,9 +354,9 @@ async function createTicketChannel(interaction, typeKey) {
     })
     .setDescription(
       [
-        `مرحباً <@${interaction.user.id}>، تم فتح تذكرتك بنجاح.`,
+        `مرحباً <@${interaction.user.id}>، ${typeInfo.welcomeNote}`,
         '',
-        `**النوع:** ${typeInfo.label}`,
+        `**القسم:** ${typeInfo.label}`,
         `**رقم التذكرة:** #${ticketNumber}`,
         `**صاحب التذكرة:** <@${interaction.user.id}>`,
         `**الحالة:** مفتوحة`,
@@ -356,7 +398,10 @@ export async function handleComponent(interaction) {
     }
 
     if (ticketRecord?.claimedBy) {
-      return replyEphemeral(interaction, `⚠️ هذه التذكرة مستلمة بالفعل بواسطة <@${ticketRecord.claimedBy}>.`);
+      return replyEphemeral(
+        interaction,
+        `⚠️ هذه التذكرة مستلمة بالفعل بواسطة <@${ticketRecord.claimedBy}>.`
+      );
     }
 
     const updated = updateTicketRecord(interaction.channelId, {
@@ -373,9 +418,9 @@ export async function handleComponent(interaction) {
 
       baseEmbed.setDescription(
         [
-          `تم استلام التذكرة بواسطة <@${interaction.user.id}>.`,
+          `تم استلام التذكرة بواسطة <@${interaction.user.id}>، تفضلوا بالمتابعة والحديث هنا.`,
           '',
-          `**النوع:** ${updated?.typeLabel ?? 'تذكرة'}`,
+          `**القسم:** ${updated?.typeLabel ?? 'تذكرة'}`,
           `**رقم التذكرة:** #${updated?.number ?? ''}`,
           `**صاحب التذكرة:** ${updated?.ownerId ? `<@${updated.ownerId}>` : 'غير معروف'}`,
           `**المستلم:** <@${interaction.user.id}>`,
@@ -414,7 +459,7 @@ export async function handleComponent(interaction) {
           .setTitle(`📁 سجل التذكرة #${ticketRecord?.number ?? interaction.channel.name}`)
           .setDescription(
             [
-              `**النوع:** ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
+              `**القسم:** ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
               `**صاحب التذكرة:** ${ticketRecord?.ownerId ? `<@${ticketRecord.ownerId}>` : 'غير معروف'}`,
               `**أُغلقت بواسطة:** <@${interaction.user.id}>`,
             ].join('\n')
