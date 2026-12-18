@@ -278,7 +278,7 @@ export async function execute(interaction) {
       const current = resetTicketCounter(startFrom);
       return replyEphemeral(
         interaction,
-        `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`ticket-${current + 1}\`).`
+        `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`🎫ticket-${current + 1}\`).`
       );
     }
   } catch (err) {
@@ -290,7 +290,7 @@ export async function execute(interaction) {
 async function createTicketChannel(interaction, typeKey) {
   const typeInfo = TICKET_TYPES[typeKey] || TICKET_TYPES.support;
   const ticketNumber = getNextTicketNumber();
-  const channelName = `ticket-${ticketNumber}`;
+  const channelName = `🎫ticket-${ticketNumber}`;
   const staffRoleId = getStaffRoleId();
 
   const permissionOverwrites = [
