@@ -194,14 +194,17 @@ async function buildTranscriptAttachment(channel, ticketRecord) {
   if (storedMessages.length > 0) {
     lines = storedMessages.map((msg) => {
       const time = msg.timestamp ? new Date(msg.timestamp).toLocaleString('ar-EG') : '';
-      const attachments = Array.isArray(msg.attachments) && msg.attachments.length
-        ? ` [مرفقات: ${msg.attachments.join(', ')}]`
-        : '';
+      const attachments =
+        Array.isArray(msg.attachments) && msg.attachments.length
+          ? ` [مرفقات: ${msg.attachments.join(', ')}]`
+          : '';
       return `[${time}] ${msg.authorTag || msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
     });
   } else {
     const messages = await channel.messages.fetch({ limit: 100 });
-    const sorted = [...messages.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    const sorted = [...messages.values()].sort(
+      (a, b) => a.createdTimestamp - b.createdTimestamp
+    );
     lines = sorted.map((msg) => {
       const time = new Date(msg.createdTimestamp).toLocaleString('ar-EG');
       const attachments = msg.attachments.size
@@ -274,7 +277,7 @@ export async function execute(interaction) {
     const current = resetTicketCounter(startFrom);
     return replyEphemeral(
       interaction,
-      `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`ticket-${current + 1}\`).`
+      `🔄 تم ضبط عداد التذاكر على **${current}**. التذكرة القادمة ستكون رقم **#${current + 1}** (\`🎫-تيكت-${current + 1}\`).`
     );
   }
 }
@@ -282,7 +285,7 @@ export async function execute(interaction) {
 async function createTicketChannel(interaction, typeKey) {
   const typeInfo = TICKET_TYPES[typeKey] || TICKET_TYPES.support;
   const ticketNumber = getNextTicketNumber();
-  const channelName = `ticket-${ticketNumber}`;
+  const channelName = `🎫-تيكت-${ticketNumber}`;
   const staffRoleId = getStaffRoleId();
 
   const permissionOverwrites = [
