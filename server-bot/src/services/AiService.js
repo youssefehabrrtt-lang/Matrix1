@@ -1,7 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const MAX_RETRIES = 1;
+const INTERACTION_TIMEOUT_MS = 15000;
+const FALLBACK_TIMEOUT_MS = 25000;
 
 function isTimeoutOrNetworkError(err) {
   const name = String(err?.name || '');
@@ -22,6 +23,7 @@ function isTimeoutOrNetworkError(err) {
 export class AiService {
   constructor() {
     this.lastInteractionIds = new Map();
+    this.histories = new Map();
     this._client = null;
     this._cachedKey = null;
   }
@@ -46,12 +48,7 @@ export class AiService {
     }
 
     if (!this._client || this._cachedKey !== apiKey) {
-      this._client = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          timeout: 60000,
-        },
-      });
+      this._client = new GoogleGenAI({ apiKey });
       this._cachedKey = apiKey;
     }
 
@@ -60,43 +57,41 @@ export class AiService {
 
   clearHistory(key) {
     this.lastInteractionIds.delete(key);
+    this.histories.delete(key);
   }
 
-  async _createInteractionWithRetry(ai, payload) {
-    let lastErr;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-      try {
-        return await ai.interactions.create(payload);
-      } catch (err) {
-        lastErr = err;
-        if (!isTimeoutOrNetworkError(err) || attempt === MAX_RETRIES) {
-          throw err;
-        }
-        await new Promise((r) => setTimeout(r, 1000));
-      }
+  _getHistory(key) {
+    if (!this.histories.has(key)) {
+      this.histories.set(key, []);
     }
-    throw lastErr;
+    return this.histories.get(key);
   }
 
-  async ask(key, userMessage, username = 'مستخدم', options = {}) {
-    const ai = this._getClient();
-    const canModerate = Boolean(options.canModerate);
-    const previousInteractionId = this.lastInteractionIds.get(key) || undefined;
-
-    const systemPrompt = canModerate
+  _buildSystemPrompt(canModerate) {
+    return canModerate
       ? 'أجب بالعربية فقط بإيجاز ووضوح. إذا طلب المستخدم عمل بان أو تحذير أو سوفت وورن لعضو، أضف في النهاية سطراً واحداً فقط: [MOD_ACTION:{"type":"ban|warn|soft_warn","target":"العضو","reason":"السبب"}]'
       : 'أجب بالعربية فقط بإيجاز ووضوح. لا تضع أي [MOD_ACTION:...]. إذا طلب المستخدم بان أو تحذير أو سوفت وورن، اعتذر بلطف بالعربية فقط.';
+  }
 
+  async _askViaInteractions(ai, { key, userMessage, username, systemPrompt }) {
+    const previousInteractionId = this.lastInteractionIds.get(key) || undefined;
     const startedAt = Date.now();
-    const interaction = await this._createInteractionWithRetry(ai, {
-      model: DEFAULT_MODEL,
-      system_instruction: systemPrompt,
-      input: `[${username}]: ${userMessage}`,
-      ...(previousInteractionId
-        ? { previous_interaction_id: previousInteractionId }
-        : {}),
-    });
-    console.log(`[AI TIMING]: took ${Date.now() - startedAt}ms`);
+
+    const interaction = await ai.interactions.create(
+      {
+        model: DEFAULT_MODEL,
+        system_instruction: systemPrompt,
+        input: `[${username}]: ${userMessage}`,
+        ...(previousInteractionId
+          ? { previous_interaction_id: previousInteractionId }
+          : {}),
+      },
+      {
+        signal: AbortSignal.timeout(INTERACTION_TIMEOUT_MS),
+      }
+    );
+
+    console.log(`[AI TIMING interactions]: ${Date.now() - startedAt}ms`);
 
     if (interaction?.id) {
       this.lastInteractionIds.set(key, interaction.id);
@@ -107,14 +102,82 @@ export class AiService {
       ? outputsList[outputsList.length - 1]?.text || ''
       : '';
 
-    const rawText =
+    return (
       (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) ||
       lastOutputText.trim() ||
       outputsList
         .map((out) => out?.text || '')
         .join('')
         .trim() ||
-      'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
+      ''
+    );
+  }
+
+  async _askViaGenerateContent(ai, { key, userMessage, username, systemPrompt }) {
+    const history = this._getHistory(key);
+    const recent = history.slice(-6);
+    const transcript = recent
+      .map((item) => `${item.role === 'user' ? 'المستخدم' : 'المساعد'}: ${item.text}`)
+      .join('\n');
+
+    const promptText = transcript
+      ? `${transcript}\n[${username}]: ${userMessage}`
+      : `[${username}]: ${userMessage}`;
+
+    const startedAt = Date.now();
+    const response = await ai.models.generateContent(
+      {
+        model: DEFAULT_MODEL,
+        contents: promptText,
+        config: {
+          systemInstruction: systemPrompt,
+        },
+      },
+      {
+        signal: AbortSignal.timeout(FALLBACK_TIMEOUT_MS),
+      }
+    );
+
+    console.log(`[AI TIMING generateContent fallback]: ${Date.now() - startedAt}ms`);
+
+    const text = String(response?.text || '').trim();
+    if (text) {
+      history.push({ role: 'user', text: userMessage }, { role: 'model', text });
+      if (history.length > 8) history.splice(0, history.length - 8);
+    }
+
+    return text;
+  }
+
+  async ask(key, userMessage, username = 'مستخدم', options = {}) {
+    const ai = this._getClient();
+    const canModerate = Boolean(options.canModerate);
+    const systemPrompt = this._buildSystemPrompt(canModerate);
+
+    let rawText = '';
+    try {
+      rawText = await this._askViaInteractions(ai, {
+        key,
+        userMessage,
+        username,
+        systemPrompt,
+      });
+    } catch (err) {
+      if (!isTimeoutOrNetworkError(err)) {
+        throw err;
+      }
+      console.warn('[AI INTERACTIONS TIMEOUT -> FALLBACK generateContent]:', err.message);
+      rawText = await this._askViaGenerateContent(ai, {
+        key,
+        userMessage,
+        username,
+        systemPrompt,
+      });
+    }
+
+    if (!rawText) {
+      rawText = 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
+    }
 
     let modAction = null;
     let cleanReply = rawText;
