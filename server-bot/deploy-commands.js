@@ -1,14 +1,10 @@
 import 'dotenv/config';
 import { REST, Routes } from 'discord.js';
-import * as buildCmd from './commands/build.js';
-import * as shiftCmd from './commands/shift.js';
-import * as vacationCmd from './commands/vacation.js';
-import * as ticketCmd from './commands/ticket.js';
-import * as musicCmd from './commands/music.js';
+import * as vacationCmd from './src/commands/vacation.js';
+import * as ticketCmd from './src/commands/ticket.js';
+import * as musicCmd from './src/commands/music.js';
 
 const commands = [
-  buildCmd.data.toJSON(),
-  shiftCmd.data.toJSON(),
   vacationCmd.data.toJSON(),
   ticketCmd.data.toJSON(),
   musicCmd.data.toJSON(),
