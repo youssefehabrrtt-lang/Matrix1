@@ -479,14 +479,12 @@ client.on('messageCreate', async (message) => {
 
   if (!message.guild || message.author?.bot) return;
 
-  const { aiChannelId } = getAiConfig(message.guild.id);
   const botMentionRegex = message.client.user
     ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
     : null;
   const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
-  const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
 
-  if (!isInAiChannel && !isMentioned) return;
+  if (!isMentioned) return;
 
   const cleanPrompt = botMentionRegex
     ? message.content.replace(botMentionRegex, '').trim()
