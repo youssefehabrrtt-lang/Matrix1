@@ -5,6 +5,8 @@ import {
   Collection,
   EmbedBuilder,
   MessageFlags,
+  REST,
+  Routes,
 } from 'discord.js';
 import { LoggerService } from './services/LoggerService.js';
 import { MusicService } from './services/MusicService.js';
@@ -41,6 +43,27 @@ for (const cmd of [buildCmd, shiftCmd, vacationCmd, ticketCmd, musicCmd]) {
 }
 
 registerAuditLogs(client, client.logger);
+
+async function registerSlashCommands(botClient) {
+  if (!process.env.DISCORD_TOKEN) {
+    console.warn('DISCORD_TOKEN is missing; skipping slash command registration.');
+    return;
+  }
+
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());
+
+  if (process.env.GUILD_ID) {
+    await rest.put(
+      Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
+      { body }
+    );
+    console.log(`Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`);
+  } else {
+    await rest.put(Routes.applicationCommands(botClient.user.id), { body });
+    console.log(`Registered ${body.length} global slash commands.`);
+  }
+}
 
 async function sendEphemeral(interaction, payload) {
   const data = typeof payload === 'string' ? { content: payload } : { ...payload };
@@ -185,8 +208,13 @@ client.on('interactionCreate', async (interaction) => {
 client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
 client.on('messageCreate', (message) => handleTicketMessage(message));
 
-client.once('clientReady', (c) => {
+client.once('clientReady', async (c) => {
   console.log(`Logged in as ${c.user.tag}`);
+  try {
+    await registerSlashCommands(c);
+  } catch (err) {
+    console.error('Failed to register slash commands:', err);
+  }
 });
 
 startWebServer();
