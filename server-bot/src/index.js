@@ -42,6 +42,14 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
+  // أزرار ونماذج التذاكر (Wicks-style)
+  if (
+    (interaction.isButton() || interaction.isModalSubmit()) &&
+    interaction.customId?.startsWith('ticket_')
+  ) {
+    return ticketCmd.handleComponent(interaction);
+  }
+
   if (interaction.isButton()) {
     // أزرار الموسيقى
     if (interaction.customId.startsWith('music_')) {
@@ -79,6 +87,7 @@ client.on('interactionCreate', async (interaction) => {
       if (action === 'stop') {
         return interaction.reply({ content: music.stop(interaction.guildId) ? '⏹️ تم الإيقاف ومغادرة الروم.' : '⚠️ غير متصل.', ephemeral: true });
       }
+      return;
     }
 
     // أزرار الإجازات
