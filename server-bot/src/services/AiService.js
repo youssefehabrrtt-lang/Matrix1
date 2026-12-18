@@ -48,13 +48,6 @@ export class AiService {
     return this.histories.get(key);
   }
 
-  /**
-   * يرجع كائن:
-   * {
-   *   reply: string,
-   *   modAction: { type: 'ban' | 'warn' | 'soft_warn', target: string, reason: string } | null
-   * }
-   */
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
     const ai = this._getClient();
     const canModerate = Boolean(options.canModerate);
@@ -77,12 +70,12 @@ export class AiService {
       .join('\n');
 
     const composedInput = transcriptText
-      ? `سجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
-      : `[${username}]: ${userMessage}`;
+      ? `التعليمات:\n${systemPrompt}\n\nسجل المحادثة السابق:\n${transcriptText}\n\nالرسالة الحالية من [${username}]: ${userMessage}`
+      : `التعليمات:\n${systemPrompt}\n\nالرسالة الحالية من [${username}]: ${userMessage}`;
 
     const interaction = await ai.interactions.create({
       model: DEFAULT_MODEL,
-      systemInstruction: systemPrompt,
+      system_instruction: systemPrompt,
       input: composedInput,
     });
 
