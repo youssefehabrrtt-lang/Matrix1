@@ -2,7 +2,23 @@ import { GoogleGenAI } from '@google/genai';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const MAX_HISTORY_TURNS = 4;
-const REQUEST_TIMEOUT_MS = 25000;
+const MAX_RETRIES = 1;
+
+function isTimeoutOrNetworkError(err) {
+  const name = String(err?.name || '');
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    name.includes('Timeout') ||
+    name.includes('Abort') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('network')
+  );
+}
 
 export class AiService {
   constructor() {
@@ -31,7 +47,12 @@ export class AiService {
     }
 
     if (!this._client || this._cachedKey !== apiKey) {
-      this._client = new GoogleGenAI({ apiKey });
+      this._client = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          timeout: 60000,
+        },
+      });
       this._cachedKey = apiKey;
     }
 
@@ -47,6 +68,22 @@ export class AiService {
       this.histories.set(key, []);
     }
     return this.histories.get(key);
+  }
+
+  async _createInteractionWithRetry(ai, payload) {
+    let lastErr;
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+      try {
+        return await ai.interactions.create(payload);
+      } catch (err) {
+        lastErr = err;
+        if (!isTimeoutOrNetworkError(err) || attempt === MAX_RETRIES) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    throw lastErr;
   }
 
   async ask(key, userMessage, username = 'مستخدم', options = {}) {
@@ -67,16 +104,11 @@ export class AiService {
       ? `${transcriptText}\n[${username}]: ${userMessage}`
       : `[${username}]: ${userMessage}`;
 
-    const interaction = await ai.interactions.create(
-      {
-        model: DEFAULT_MODEL,
-        system_instruction: systemPrompt,
-        input: composedInput,
-      },
-      {
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      }
-    );
+    const interaction = await this._createInteractionWithRetry(ai, {
+      model: DEFAULT_MODEL,
+      system_instruction: systemPrompt,
+      input: composedInput,
+    });
 
     const outputsList = Array.isArray(interaction?.outputs) ? interaction.outputs : [];
     const lastOutputText = outputsList.length
