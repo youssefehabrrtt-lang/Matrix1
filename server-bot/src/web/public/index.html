@@ -28,15 +28,13 @@
       <h2>🎛️ تحكم البوت المباشر</h2>
       <div class="row">
         <div>
-          <label>رمز الدخول (DASHBOARD_TOKEN)</label>
-          <input id="token" type="password" placeholder="لو مش مضبوط سيبه فاضي" />
-        </div>
-        <div>
           <label>حالة الاتصال</label>
           <input id="botStatus" type="text" readonly value="جاري التحميل..." />
         </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button onclick="loadOverview()" style="margin-top:0;">تحديث الرومات والأعضاء</button>
+        </div>
       </div>
-      <button onclick="loadOverview()">تحديث الرومات والأعضاء</button>
     </div>
 
     <div class="card">
@@ -80,12 +78,34 @@
       <h3>🕒 آخر الرسائل المرسلة</h3>
       <div id="history"></div>
     </div>
+
+    <div class="card">
+      <h3>🔐 رمز الدخول (Dashboard Token)</h3>
+      <label>الباسورد / التوكن الخاص باللوحة</label>
+      <input id="token" type="password" placeholder="حط الباسورد بتاعك هنا..." oninput="saveToken()" />
+      <button onclick="saveToken(); loadOverview();">حفظ وتحديث</button>
+    </div>
   </div>
 
   <script>
+    const tokenStorageKey = '951357@matrix';
+    const tokenInput = document.getElementById('token');
+    tokenInput.value = localStorage.getItem(tokenStorageKey) || tokenStorageKey;
+
+    function saveToken() {
+      const val = tokenInput.value.trim();
+      if (val) {
+        localStorage.setItem(tokenStorageKey, val);
+      } else {
+        localStorage.removeItem(tokenStorageKey);
+      }
+    }
+
     const headers = () => {
-      const t = document.getElementById('token').value.trim();
-      return t ? { 'Content-Type': 'application/json', 'x-dashboard-token': t } : { 'Content-Type': 'application/json' };
+      const t = tokenInput.value.trim();
+      return t
+        ? { 'Content-Type': 'application/json', 'x-dashboard-token': t }
+        : { 'Content-Type': 'application/json' };
     };
 
     async function loadOverview() {
