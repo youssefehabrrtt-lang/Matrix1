@@ -14,32 +14,71 @@ function ensureGuildAiConfig(store, guildId) {
   return store.guildConfigs[guildId];
 }
 
+export function setGuildAiChannels(guildId, {
+  aiChannelId,
+  banLogChannelId,
+  warnLogChannelId,
+  softWarnLogChannelId,
+  pointsLogChannelId,
+  modLogChannelId,
+  rulesChannelId,
+  vacationChannelId,
+  ticketChannelId,
+} = {}) {
+  const store = loadStore();
+  const cfg = ensureGuildAiConfig(store, guildId);
+
+  if (aiChannelId !== undefined) {
+    cfg.aiChannelId = aiChannelId;
+    store.aiChannelId = aiChannelId;
+  }
+  if (banLogChannelId !== undefined) cfg.banLogChannelId = banLogChannelId;
+  if (warnLogChannelId !== undefined) cfg.warnLogChannelId = warnLogChannelId;
+  if (softWarnLogChannelId !== undefined) cfg.softWarnLogChannelId = softWarnLogChannelId;
+  if (pointsLogChannelId !== undefined) cfg.pointsLogChannelId = pointsLogChannelId;
+  if (modLogChannelId !== undefined) cfg.modLogChannelId = modLogChannelId;
+  if (rulesChannelId !== undefined) cfg.rulesChannelId = rulesChannelId;
+  if (vacationChannelId !== undefined) cfg.vacationChannelId = vacationChannelId;
+  if (ticketChannelId !== undefined) cfg.ticketChannelId = ticketChannelId;
+
+  cfg.updatedAt = new Date().toISOString();
+  saveStore(store);
+  return cfg;
+}
+
 export function getAiConfig(guildId) {
   const store = loadStore();
   const cfg = store.guildConfigs?.[guildId] || {};
 
+  // الأولوية لإعدادات السيرفر المحفوظة (من /build أو /ai set-channel)، ثم .env كـ fallback
   const aiChannelId =
-    (process.env.AI_CHANNEL_ID && String(process.env.AI_CHANNEL_ID).trim()) ||
     cfg.aiChannelId ||
     store.aiChannelId ||
+    (process.env.AI_CHANNEL_ID && String(process.env.AI_CHANNEL_ID).trim()) ||
     null;
 
   const banLogChannelId =
+    cfg.banLogChannelId ||
     (process.env.AI_BAN_LOG_CHANNEL_ID &&
       String(process.env.AI_BAN_LOG_CHANNEL_ID).trim()) ||
-    cfg.banLogChannelId ||
+    (process.env.BAN_LOG_CHANNEL_ID &&
+      String(process.env.BAN_LOG_CHANNEL_ID).trim()) ||
     null;
 
   const warnLogChannelId =
+    cfg.warnLogChannelId ||
     (process.env.AI_WARN_LOG_CHANNEL_ID &&
       String(process.env.AI_WARN_LOG_CHANNEL_ID).trim()) ||
-    cfg.warnLogChannelId ||
+    (process.env.WARN_LOG_CHANNEL_ID &&
+      String(process.env.WARN_LOG_CHANNEL_ID).trim()) ||
     null;
 
   const softWarnLogChannelId =
+    cfg.softWarnLogChannelId ||
     (process.env.AI_SOFT_WARN_LOG_CHANNEL_ID &&
       String(process.env.AI_SOFT_WARN_LOG_CHANNEL_ID).trim()) ||
-    cfg.softWarnLogChannelId ||
+    (process.env.SOFT_WARN_LOG_CHANNEL_ID &&
+      String(process.env.SOFT_WARN_LOG_CHANNEL_ID).trim()) ||
     null;
 
   const allowedRoleIds = new Set(
@@ -71,6 +110,16 @@ export function getAiConfig(guildId) {
     banLogChannelId,
     warnLogChannelId,
     softWarnLogChannelId,
+    pointsLogChannelId:
+      cfg.pointsLogChannelId ||
+      (process.env.POINTS_LOG_CHANNEL_ID &&
+        String(process.env.POINTS_LOG_CHANNEL_ID).trim()) ||
+      null,
+    modLogChannelId:
+      cfg.modLogChannelId ||
+      (process.env.MOD_LOG_CHANNEL_ID &&
+        String(process.env.MOD_LOG_CHANNEL_ID).trim()) ||
+      null,
     allowedRoleIds,
     allowedUserIds,
   };
@@ -139,10 +188,7 @@ export const data = new SlashCommandBuilder()
       .setName('allow-user')
       .setDescription('إضافة أو إزالة شخص مسموح له بتنفيذ البان والتحذيرات من شات AI')
       .addUserOption((opt) =>
-        opt
-          .setName('user')
-          .setDescription('العضو المحدد')
-          .setRequired(true)
+        opt.setName('user').setDescription('العضو المحدد').setRequired(true)
       )
       .addStringOption((opt) =>
         opt
@@ -160,10 +206,7 @@ export const data = new SlashCommandBuilder()
       .setName('allow-role')
       .setDescription('إضافة أو إزالة رتبة مسموح لها بتنفيذ البان والتحذيرات من شات AI')
       .addRoleOption((opt) =>
-        opt
-          .setName('role')
-          .setDescription('الرتبة المحددة')
-          .setRequired(true)
+        opt.setName('role').setDescription('الرتبة المحددة').setRequired(true)
       )
       .addStringOption((opt) =>
         opt
@@ -177,14 +220,13 @@ export const data = new SlashCommandBuilder()
       )
   )
   .addSubcommand((sub) =>
-    sub
-      .setName('disable')
-      .setDescription('إيقاف روم شات AI التلقائي')
+    sub.setName('disable').setDescription('إيقاف روم شات AI التلقائي')
   )
   .addSubcommand((sub) =>
-    sub
-      .setName('clear')
-      .setDescription('مسح سجل المحادثة الحالي في شات AI')
+    sub.setName('clear').setDescription('مسح سجل المحادثة الحالي في شات AI')
+  )
+  .addSubcommand((sub) =>
+    sub.setName('reset').setDescription('إعادة ضبط ذاكرة المحادثة في هذا الروم')
   );
 
 export async function execute(interaction) {
@@ -237,11 +279,8 @@ export async function execute(interaction) {
     const mode = interaction.options.getString('mode', true);
     const list = new Set(Array.isArray(cfg.allowedUserIds) ? cfg.allowedUserIds : []);
 
-    if (mode === 'add') {
-      list.add(user.id);
-    } else {
-      list.delete(user.id);
-    }
+    if (mode === 'add') list.add(user.id);
+    else list.delete(user.id);
 
     cfg.allowedUserIds = [...list];
     saveStore(store);
@@ -260,11 +299,8 @@ export async function execute(interaction) {
     const mode = interaction.options.getString('mode', true);
     const list = new Set(Array.isArray(cfg.allowedRoleIds) ? cfg.allowedRoleIds : []);
 
-    if (mode === 'add') {
-      list.add(role.id);
-    } else {
-      list.delete(role.id);
-    }
+    if (mode === 'add') list.add(role.id);
+    else list.delete(role.id);
 
     cfg.allowedRoleIds = [...list];
     saveStore(store);
@@ -289,7 +325,7 @@ export async function execute(interaction) {
     });
   }
 
-  if (sub === 'clear') {
+  if (sub === 'clear' || sub === 'reset') {
     const historyKey = `${interaction.guildId}:${interaction.channelId}`;
     interaction.client.ai?.clearHistory(historyKey);
 
