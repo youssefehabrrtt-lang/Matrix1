@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { ChannelType, EmbedBuilder } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
@@ -33,10 +34,90 @@ function parseUserIds(input) {
 
 export function startWebServer({ client } = {}) {
   const app = express();
-  const port = Number(process.env.PORT || process.env.WEB_PORT || 3000);
+  const port = Number(process.env.PORT || process.env.WEB_PORT || 8080);
+  const publicDir = path.resolve(process.cwd(), 'web', 'public');
+  const indexHtmlPath = path.join(publicDir, 'index.html');
 
   app.use(express.json({ limit: '1mb' }));
-  app.use(express.static(path.resolve(process.cwd(), 'web', 'public')));
+  app.use(express.static(publicDir));
+
+  app.get('/', (req, res) => {
+    if (fs.existsSync(indexHtmlPath)) {
+      return res.sendFile(indexHtmlPath);
+    }
+    return res.status(200).type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Matrix Dashboard</title>
+  <style>
+    body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px}
+    .card{max-width:760px;margin:auto;background:#1e293b;border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    input,textarea,select,button{width:100%;box-sizing:border-box;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff}
+    button{background:#5865f2;border:none;font-weight:700;cursor:pointer}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>لوحة تحكم Matrix</h2>
+    <label>Dashboard Token</label>
+    <input id="token" type="password" placeholder="951357@matrix" />
+    <button onclick="saveToken()">حفظ التوكن وتحميل البيانات</button>
+
+    <hr style="border-color:#334155;margin:20px 0" />
+    <h3>إرسال رسالة لقناة</h3>
+    <select id="channelId"></select>
+    <textarea id="channelMsg" rows="3" placeholder="اكتب الرسالة..."></textarea>
+    <button onclick="sendChannel()">إرسال للقناة</button>
+
+    <hr style="border-color:#334155;margin:20px 0" />
+    <h3>إرسال رسالة خاصة (DM)</h3>
+    <input id="dmTargets" placeholder="User IDs مفصولة بفاصلة أو مسافة" />
+    <textarea id="dmMsg" rows="3" placeholder="اكتب الرسالة الخاصة..."></textarea>
+    <button onclick="sendDm()">إرسال DM</button>
+
+    <h3>النتيجة / السجل</h3>
+    <pre id="out">جاهز...</pre>
+  </div>
+  <script>
+    const out = (d) => (document.getElementById('out').textContent = JSON.stringify(d, null, 2));
+    const tokenInput = document.getElementById('token');
+    tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || '';
+    function headers() {
+      return { 'Content-Type': 'application/json', 'x-dashboard-token': tokenInput.value.trim() };
+    }
+    async function saveToken() {
+      localStorage.setItem('DASHBOARD_TOKEN', tokenInput.value.trim());
+      const r = await fetch('/api/overview', { headers: headers() });
+      const data = await r.json();
+      out(data);
+      if (data.channels) {
+        const sel = document.getElementById('channelId');
+        sel.innerHTML = data.channels.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
+      }
+    }
+    async function sendChannel() {
+      const r = await fetch('/api/send-channel', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ channelId: document.getElementById('channelId').value, content: document.getElementById('channelMsg').value })
+      });
+      out(await r.json());
+    }
+    async function sendDm() {
+      const r = await fetch('/api/send-dm', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value })
+      });
+      out(await r.json());
+    }
+    if (tokenInput.value) saveToken();
+  </script>
+</body>
+</html>`);
+  });
 
   app.use('/api', (req, res, next) => {
     if (!isAuthorized(req)) {
@@ -201,7 +282,7 @@ export function startWebServer({ client } = {}) {
     return res.json({ ok: true, items: (store.webBroadcasts || []).slice(0, 30) });
   });
 
-  app.listen(port, () => {
+  app.listen(port, '0.0.0.0', () => {
     console.log(`[WEB PANEL] Running on http://localhost:${port}`);
   });
 
