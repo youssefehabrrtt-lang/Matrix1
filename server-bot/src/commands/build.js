@@ -95,8 +95,24 @@ const ROLES_CONFIG = [
 
 export const data = new SlashCommandBuilder()
   .setName('build')
-  .setDescription('بناء هيكل السيرفر والرولات ونشر القواعد واللوحات وربط اللوجات تلقائياً')
-  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
+  .setDescription('بناء هيكل السيرفر أو التراجع عن كل ما أضافه /build')
+  .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+  .addSubcommand((sub) =>
+    sub
+      .setName('run')
+      .setDescription('بناء السيرفر والرولات ونشر القواعد واللوحات وحفظ سجل الإضافات')
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName('unbuild')
+      .setDescription('حذف كل الرولات والتشانلات والكاتيجوريز التي أضافها /build فقط')
+      .addStringOption((o) =>
+        o
+          .setName('confirm')
+          .setDescription('اكتب UNBUILD للتأكيد')
+          .setRequired(true)
+      )
+  );
 
 function normalizeChannelName(name) {
   return String(name || '')
@@ -155,16 +171,18 @@ async function getOrCreateCategory(guild, name) {
   const existing = guild.channels.cache.find(
     (c) => c.type === ChannelType.GuildCategory && c.name === name
   );
-  if (existing) return existing;
-  return guild.channels.create({ name, type: ChannelType.GuildCategory });
+  if (existing) return { channel: existing, created: false };
+  const channel = await guild.channels.create({ name, type: ChannelType.GuildCategory });
+  return { channel, created: true };
 }
 
 async function getOrCreateChannel(guild, { name, type, parentId }) {
   const existing = guild.channels.cache.find(
     (c) => c.type === type && c.name === name && c.parentId === parentId
   );
-  if (existing) return existing;
-  return guild.channels.create({ name, type, parent: parentId });
+  if (existing) return { channel: existing, created: false };
+  const channel = await guild.channels.create({ name, type, parent: parentId });
+  return { channel, created: true };
 }
 
 async function getOrCreateRole(guild, { name, color }) {
@@ -179,7 +197,7 @@ async function getOrCreateRole(guild, { name, color }) {
     name,
     color,
     mentionable: false,
-    reason: 'إنشاء تلقائي عبر /build',
+    reason: 'إنشاء تلقائي عبر /build run',
   });
   return { role, created: true };
 }
@@ -279,9 +297,15 @@ async function publishTicketPanel(channel) {
 }
 
 export async function execute(interaction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const guild = interaction.guild;
   if (!guild) return;
+
+  const subcommand = interaction.options.getSubcommand();
+  if (subcommand === 'unbuild') {
+    return handleBuildUnbuild(interaction, guild);
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const categories = Array.isArray(SERVER_STRUCTURE)
     ? SERVER_STRUCTURE
@@ -297,30 +321,46 @@ export async function execute(interaction) {
   const detected = {};
   const channelsByRole = {};
 
+  // سجل العناصر الجديدة فقط لحذفها عند /build unbuild
+  const store = loadStore() || {};
+  store.buildSnapshots = store.buildSnapshots || {};
+  const prevSnapshot = store.buildSnapshots[guild.id] || {
+    categoryIds: [],
+    channelIds: [],
+    roleIds: [],
+  };
+
+  const snapshot = {
+    categoryIds: [...prevSnapshot.categoryIds],
+    channelIds: [...prevSnapshot.channelIds],
+    roleIds: [...prevSnapshot.roleIds],
+    createdAt: new Date().toISOString(),
+  };
+
   // 1. بناء الكاتيجوريات والرومات
   for (const cat of categories) {
     const categoryName = cat.category || cat.name;
     if (!categoryName) continue;
 
-    const existedBefore = guild.channels.cache.some(
-      (c) => c.type === ChannelType.GuildCategory && c.name === categoryName
-    );
-    const parent = await getOrCreateCategory(guild, categoryName);
-    if (!existedBefore) createdChannels++;
+    const { channel: parent, created: catCreated } = await getOrCreateCategory(guild, categoryName);
+    if (catCreated) {
+      createdChannels++;
+      if (!snapshot.categoryIds.includes(parent.id)) snapshot.categoryIds.push(parent.id);
+    }
 
     for (const ch of cat.channels || cat.text || []) {
       const name = typeof ch === 'string' ? ch : ch.name;
       if (!name) continue;
 
-      const chExisted = guild.channels.cache.some(
-        (c) => c.type === ChannelType.GuildText && c.name === name && c.parentId === parent.id
-      );
-      const channel = await getOrCreateChannel(guild, {
+      const { channel, created } = await getOrCreateChannel(guild, {
         name,
         type: ChannelType.GuildText,
         parentId: parent.id,
       });
-      if (!chExisted) createdChannels++;
+      if (created) {
+        createdChannels++;
+        if (!snapshot.channelIds.includes(channel.id)) snapshot.channelIds.push(channel.id);
+      }
 
       const role = matchChannelRole(name, detected);
       if (role) channelsByRole[role] = channel;
@@ -330,15 +370,15 @@ export async function execute(interaction) {
       const name = typeof vc === 'string' ? vc : vc.name;
       if (!name) continue;
 
-      const vcExisted = guild.channels.cache.some(
-        (c) => c.type === ChannelType.GuildVoice && c.name === name && c.parentId === parent.id
-      );
-      await getOrCreateChannel(guild, {
+      const { channel, created } = await getOrCreateChannel(guild, {
         name,
         type: ChannelType.GuildVoice,
         parentId: parent.id,
       });
-      if (!vcExisted) createdChannels++;
+      if (created) {
+        createdChannels++;
+        if (!snapshot.channelIds.includes(channel.id)) snapshot.channelIds.push(channel.id);
+      }
     }
   }
 
@@ -349,7 +389,10 @@ export async function execute(interaction) {
   for (const roleCfg of ROLES_CONFIG) {
     const { role, created } = await getOrCreateRole(guild, roleCfg);
     roleIds[roleCfg.name] = role.id;
-    if (created) createdRoles++;
+    if (created) {
+      createdRoles++;
+      if (!snapshot.roleIds.includes(role.id)) snapshot.roleIds.push(role.id);
+    }
 
     for (const memberQuery of roleCfg.members || []) {
       const member = await findGuildMemberByQuery(guild, memberQuery, fetchedCacheRef);
@@ -358,7 +401,7 @@ export async function execute(interaction) {
         continue;
       }
       if (!member.roles.cache.has(role.id)) {
-        await member.roles.add(role.id, 'إسناد تلقائي عبر /build').catch(() => {});
+        await member.roles.add(role.id, 'إسناد تلقائي عبر /build run').catch(() => {});
         assignedCount++;
       }
     }
@@ -375,8 +418,7 @@ export async function execute(interaction) {
     });
   }
 
-  // 4. حفظ أرقام الرومات واللوجات والرولات في store.js
-  const store = loadStore();
+  // 4. حفظ أرقام الرومات واللوجات والرولات والـ snapshot في store.js
   store.guildConfigs = store.guildConfigs || {};
   const prevCfg = store.guildConfigs[guild.id] || {};
 
@@ -403,6 +445,7 @@ export async function execute(interaction) {
     store.aiChannelId = channelsByRole.ai.id;
   }
 
+  store.buildSnapshots[guild.id] = snapshot;
   saveStore(store);
 
   const summaryLines = [
@@ -422,11 +465,103 @@ export async function execute(interaction) {
     missingMembers.length
       ? `• أعضاء لم يُعثر عليهم (استبدلهم بـ User ID): ${missingMembers.join('، ')}`
       : null,
+    '• لحذف كل ما أضافه هذا الأمر: `/build unbuild confirm:UNBUILD`',
   ].filter(Boolean);
 
   const embed = new EmbedBuilder()
     .setColor(0x2ecc71)
     .setDescription(summaryLines.join('\n'));
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+  await interaction.editReply({ embeds: [embed] });
+}
+
+async function handleBuildUnbuild(interaction, guild) {
+  const confirm = interaction.options.getString('confirm', true).trim();
+  if (confirm !== 'UNBUILD') {
+    return interaction.reply({
+      content: '⚠️ تم الإلغاء. اكتب `UNBUILD` في خيار `confirm` للتأكيد.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const store = loadStore() || {};
+  const snapshot = store.buildSnapshots?.[guild.id];
+  if (!snapshot) {
+    return interaction.editReply({
+      content: 'ℹ️ لا يوجد سجل عناصر محفوظة من `/build run` لهذا السيرفر.',
+    });
+  }
+
+  let deletedChannels = 0;
+  let deletedCategories = 0;
+  let deletedRoles = 0;
+  let failedCount = 0;
+
+  // 1. حذف الرومات النصية والصوتية التي أضافها /build run
+  for (const chId of [...(snapshot.channelIds || [])].reverse()) {
+    const ch = await guild.channels.fetch(chId).catch(() => null);
+    if (!ch) continue;
+    try {
+      await ch.delete('تراجع عبر /build unbuild');
+      deletedChannels++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  // 2. حذف الكاتيجوريات التي أضافها /build run
+  for (const catId of [...(snapshot.categoryIds || [])].reverse()) {
+    const cat = await guild.channels.fetch(catId).catch(() => null);
+    if (!cat) continue;
+    try {
+      await cat.delete('تراجع عبر /build unbuild');
+      deletedCategories++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  // 3. حذف الرولات التي أضافها /build run
+  for (const roleId of [...(snapshot.roleIds || [])].reverse()) {
+    const role = await guild.roles.fetch(roleId).catch(() => null);
+    if (!role) continue;
+    if (!role.editable || role.managed) {
+      failedCount++;
+      continue;
+    }
+    try {
+      await role.delete('تراجع عبر /build unbuild');
+      deletedRoles++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  // 4. تنظيف الـ snapshot وتصفير معرفات القنوات المرتبطة بالـ guildConfig لو كانت من نفس البناء
+  delete store.buildSnapshots[guild.id];
+  if (store.guildConfigs?.[guild.id]) {
+    store.guildConfigs[guild.id] = {
+      ...store.guildConfigs[guild.id],
+      roleIds: {},
+      unbuiltAt: new Date().toISOString(),
+    };
+  }
+  saveStore(store);
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe67e22)
+    .setDescription(
+      [
+        '# 🧹 تم تنفيذ /build unbuild',
+        `## رومات محذوفة: ${deletedChannels} | كاتيجوريز: ${deletedCategories} | رولات: ${deletedRoles}`,
+        failedCount ? `• عناصر تعذّر حذفها أو غير قابلة للإدارة: ${failedCount}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
 
   if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
   await interaction.editReply({ embeds: [embed] });
