@@ -6,11 +6,13 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  MessageFlags,
 } from 'discord.js';
 import { SERVER_STRUCTURE } from '../config/structure.js';
 import { loadStore, saveStore } from '../services/store.js';
 import * as vacationCmd from './vacation.js';
 import * as ticketCmd from './ticket.js';
+import { publishShiftPanel } from './shift.js';
 
 const RULES_EMBED_TEXT = [
   '# 📜 قوانين السيرفر',
@@ -119,11 +121,15 @@ function matchChannelRole(channelName, detected) {
     detected.ticketChannelId = channelName;
     return 'ticket';
   }
+  if (!detected.shiftChannelId && (n.includes('shift') || n.includes('شفت') || n.includes('دوام'))) {
+    detected.shiftChannelId = channelName;
+    return 'shift';
+  }
   if (!detected.aiChannelId && (n.includes('ai') || n.includes('ذكاء'))) {
     detected.aiChannelId = channelName;
     return 'ai';
   }
-  if (!detected.pointsLogChannelId && (n.includes('points') || n.includes('نقاط') || n.includes('شفت'))) {
+  if (!detected.pointsLogChannelId && (n.includes('points') || n.includes('نقاط'))) {
     detected.pointsLogChannelId = channelName;
     return 'pointsLog';
   }
@@ -179,7 +185,7 @@ async function getOrCreateRole(guild, { name, color }) {
   return { role, created: true };
 }
 
-async function findGuildMemberByQuery(guild, query) {
+async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
   const cleaned = String(query || '').trim();
   if (!cleaned) return null;
 
@@ -192,25 +198,23 @@ async function findGuildMemberByQuery(guild, query) {
   }
 
   const lower = cleaned.toLowerCase();
-  const cached = guild.members.cache.find(
-    (m) =>
-      m.displayName.toLowerCase() === lower ||
-      m.user.username.toLowerCase() === lower ||
-      m.user.globalName?.toLowerCase() === lower
-  );
+  const matchInCollection = (col) =>
+    col.find(
+      (m) =>
+        m.displayName?.toLowerCase() === lower ||
+        m.user?.username?.toLowerCase() === lower ||
+        m.user?.globalName?.toLowerCase() === lower
+    ) || null;
+
+  const cached = matchInCollection(guild.members.cache);
   if (cached) return cached;
 
-  const fetched = await guild.members.fetch().catch(() => null);
-  if (!fetched) return null;
+  if (!fetchedCacheRef.attempted) {
+    fetchedCacheRef.attempted = true;
+    fetchedCacheRef.members = await guild.members.fetch().catch(() => null);
+  }
 
-  return (
-    fetched.find(
-      (m) =>
-        m.displayName.toLowerCase() === lower ||
-        m.user.username.toLowerCase() === lower ||
-        m.user.globalName?.toLowerCase() === lower
-    ) || null
-  );
+  return fetchedCacheRef.members ? matchInCollection(fetchedCacheRef.members) : null;
 }
 
 async function publishRules(channel) {
@@ -276,7 +280,7 @@ async function publishTicketPanel(channel) {
 }
 
 export async function execute(interaction) {
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const guild = interaction.guild;
   if (!guild) return;
 
@@ -341,13 +345,15 @@ export async function execute(interaction) {
 
   // 2. إنشاء الرولات وإسناد الأعضاء
   const roleIds = {};
+  const fetchedCacheRef = { attempted: false, members: null };
+
   for (const roleCfg of ROLES_CONFIG) {
     const { role, created } = await getOrCreateRole(guild, roleCfg);
     roleIds[roleCfg.name] = role.id;
     if (created) createdRoles++;
 
     for (const memberQuery of roleCfg.members || []) {
-      const member = await findGuildMemberByQuery(guild, memberQuery);
+      const member = await findGuildMemberByQuery(guild, memberQuery, fetchedCacheRef);
       if (!member) {
         missingMembers.push(`${roleCfg.name}: ${memberQuery}`);
         continue;
@@ -363,6 +369,12 @@ export async function execute(interaction) {
   if (channelsByRole.rules) await publishRules(channelsByRole.rules);
   if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
   if (channelsByRole.ticket) await publishTicketPanel(channelsByRole.ticket);
+  if (channelsByRole.shift) {
+    await publishShiftPanel(channelsByRole.shift, {
+      guildId: guild.id,
+      logChannelId: channelsByRole.pointsLog?.id || null,
+    });
+  }
 
   // 4. حفظ أرقام الرومات واللوجات والرولات في store.js
   const store = loadStore();
@@ -374,6 +386,9 @@ export async function execute(interaction) {
     rulesChannelId: channelsByRole.rules?.id || prevCfg.rulesChannelId || null,
     vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
     ticketChannelId: channelsByRole.ticket?.id || prevCfg.ticketChannelId || null,
+    shiftChannelId: channelsByRole.shift?.id || prevCfg.shiftChannelId || null,
+    shiftLogChannelId:
+      channelsByRole.pointsLog?.id || prevCfg.shiftLogChannelId || null,
     aiChannelId: channelsByRole.ai?.id || prevCfg.aiChannelId || null,
     pointsLogChannelId: channelsByRole.pointsLog?.id || prevCfg.pointsLogChannelId || null,
     banLogChannelId: channelsByRole.banLog?.id || prevCfg.banLogChannelId || null,
@@ -397,6 +412,7 @@ export async function execute(interaction) {
     channelsByRole.rules ? `• القواعد: <#${channelsByRole.rules.id}>` : null,
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
     channelsByRole.ticket ? `• التيكيتات: <#${channelsByRole.ticket.id}>` : null,
+    channelsByRole.shift ? `• لوحة الشِفت: <#${channelsByRole.shift.id}>` : null,
     channelsByRole.ai ? `• الذكاء الاصطناعي: <#${channelsByRole.ai.id}>` : null,
     channelsByRole.pointsLog ? `• لوج النقاط والشِفتات: <#${channelsByRole.pointsLog.id}>` : null,
     channelsByRole.banLog ? `• لوج البان: <#${channelsByRole.banLog.id}>` : null,
