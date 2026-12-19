@@ -84,13 +84,20 @@ function buildPanelPayload(voiceChannel, isPrivate, ownerId) {
 export async function execute(interaction) {
   const guild = interaction.guild;
   if (!guild) {
-    return interaction.reply({ content: '❌ هذا الأمر يعمل داخل سيرفر فقط.', flags: MessageFlags.Ephemeral });
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل سيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
   }
 
   const member = await guild.members.fetch(interaction.user.id).catch(() => null);
-  const voiceChannel = interaction.options.getChannel('channel') || member?.voice?.channel || null;
+  const voiceChannel =
+    interaction.options.getChannel('channel') || member?.voice?.channel || null;
 
-  if (!voiceChannel || ![ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(voiceChannel.type)) {
+  if (
+    !voiceChannel ||
+    ![ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(voiceChannel.type)
+  ) {
     return interaction.reply({
       content: '⚠️ لازم تكون جوه غرفة صوتية أو تختارها في `channel`.',
       flags: MessageFlags.Ephemeral,
@@ -125,12 +132,16 @@ export async function execute(interaction) {
 
 async function resolveVoiceChannel(guild, channelId) {
   const ch = await guild.channels.fetch(channelId).catch(() => null);
-  if (!ch || ![ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(ch.type)) return null;
+  if (!ch || ![ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(ch.type)) {
+    return null;
+  }
   return ch;
 }
 
 function parseUserId(raw) {
-  const m = String(raw || '').trim().match(/^(?:<@!?)?(\d{15,22})>?$/);
+  const m = String(raw || '')
+    .trim()
+    .match(/^(?:<@!?)?(\d{15,22})>?$/);
   return m ? m[1] : null;
 }
 
@@ -143,11 +154,15 @@ export async function handleComponent(interaction) {
 
   const voiceChannel = await resolveVoiceChannel(guild, channelId);
   if (!voiceChannel) {
-    await interaction.reply({ content: '❌ الغرفة الصوتية غير موجودة.', flags: MessageFlags.Ephemeral });
+    await interaction.reply({
+      content: '❌ الغرفة الصوتية غير موجودة.',
+      flags: MessageFlags.Ephemeral,
+    });
     return true;
   }
 
-  const botMember = guild.members.me ?? (await guild.members.fetchMe().catch(() => null));
+  const botMember =
+    guild.members.me ?? (await guild.members.fetchMe().catch(() => null));
   const store = loadStore() || {};
   store.voiceControl ??= {};
   const state = store.voiceControl[voiceChannel.id] || {
@@ -156,10 +171,26 @@ export async function handleComponent(interaction) {
     prevOverwrites: null,
   };
 
+  const actorMember =
+    interaction.member ?? (await guild.members.fetch(interaction.user.id).catch(() => null));
+  const isAdmin = Boolean(actorMember?.permissions?.has?.(PermissionFlagsBits.Administrator));
+  const isOwner = state.ownerId === interaction.user.id;
+
+  if (!isAdmin && !isOwner) {
+    await interaction.reply({
+      content: '❌ التحكم في لوحة الفويس مخصص لصاحب الروم أو الإدارة فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+
   // Select Menu: إدخال عضو مباشرة
   if (interaction.isUserSelectMenu() && prefix === 'vlog_select_allow') {
     if (!botMember?.permissions.has(PermissionFlagsBits.ManageChannels)) {
-      await interaction.reply({ content: '❌ البوت يحتاج صلاحية Manage Channels.', flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        content: '❌ البوت يحتاج صلاحية Manage Channels.',
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
     const targetId = interaction.values?.[0];
@@ -179,19 +210,31 @@ export async function handleComponent(interaction) {
   if (interaction.isButton()) {
     if (prefix === 'vlog_private') {
       if (!botMember?.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        await interaction.reply({ content: '❌ البوت يحتاج صلاحية Manage Channels.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '❌ البوت يحتاج صلاحية Manage Channels.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
       if (!state.prevOverwrites) {
-        state.prevOverwrites = [...voiceChannel.permissionOverwrites.cache.values()].map((po) => ({
-          id: po.id,
-          type: po.type,
-          allow: po.allow.bitfield.toString(),
-          deny: po.deny.bitfield.toString(),
-        }));
+        state.prevOverwrites = [...voiceChannel.permissionOverwrites.cache.values()].map(
+          (po) => ({
+            id: po.id,
+            type: po.type,
+            allow: po.allow.bitfield.toString(),
+            deny: po.deny.bitfield.toString(),
+          })
+        );
       }
-      await voiceChannel.permissionOverwrites.edit(guild.id, { ViewChannel: false, Connect: false });
-      await voiceChannel.permissionOverwrites.edit(interaction.user.id, { ViewChannel: true, Connect: true, Speak: true });
+      await voiceChannel.permissionOverwrites.edit(guild.id, {
+        ViewChannel: false,
+        Connect: false,
+      });
+      await voiceChannel.permissionOverwrites.edit(interaction.user.id, {
+        ViewChannel: true,
+        Connect: true,
+        Speak: true,
+      });
       state.isPrivate = true;
       store.voiceControl[voiceChannel.id] = state;
       saveStore(store);
@@ -202,7 +245,10 @@ export async function handleComponent(interaction) {
 
     if (prefix === 'vlog_public') {
       if (!botMember?.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        await interaction.reply({ content: '❌ البوت يحتاج صلاحية Manage Channels.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '❌ البوت يحتاج صلاحية Manage Channels.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
       if (state.prevOverwrites?.length) {
@@ -215,7 +261,10 @@ export async function handleComponent(interaction) {
           }))
         );
       } else {
-        await voiceChannel.permissionOverwrites.edit(guild.id, { ViewChannel: null, Connect: null });
+        await voiceChannel.permissionOverwrites.edit(guild.id, {
+          ViewChannel: null,
+          Connect: null,
+        });
       }
       state.isPrivate = false;
       state.prevOverwrites = null;
@@ -227,12 +276,18 @@ export async function handleComponent(interaction) {
     }
 
     if (prefix === 'vlog_refresh') {
-      await interaction.update(buildPanelPayload(voiceChannel, Boolean(state.isPrivate), state.ownerId));
+      await interaction.update(
+        buildPanelPayload(voiceChannel, Boolean(state.isPrivate), state.ownerId)
+      );
       return true;
     }
 
     // فتح Modals لإدخال / إخراج / كتم
-    if (prefix === 'vlog_allow_modal' || prefix === 'vlog_kick_modal' || prefix === 'vlog_mute_modal') {
+    if (
+      prefix === 'vlog_allow_modal' ||
+      prefix === 'vlog_kick_modal' ||
+      prefix === 'vlog_mute_modal'
+    ) {
       const titles = {
         vlog_allow_modal: 'إدخال عضو للغرفة الصوتية',
         vlog_kick_modal: 'إخراج عضو من الغرفة الصوتية',
@@ -270,41 +325,75 @@ export async function handleComponent(interaction) {
   if (interaction.isModalSubmit()) {
     const userId = parseUserId(interaction.fields.getTextInputValue('user_id'));
     if (!userId) {
-      await interaction.reply({ content: '⚠️ User ID غير صحيح.', flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        content: '⚠️ User ID غير صحيح.',
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
 
     if (prefix === 'vlog_allow_submit') {
-      await voiceChannel.permissionOverwrites.edit(userId, { ViewChannel: true, Connect: true, Speak: true });
-      await interaction.reply({ content: `✅ تم السماح لـ <@${userId}> بالدخول والظهور في <#${voiceChannel.id}>.`, flags: MessageFlags.Ephemeral });
+      if (!botMember?.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        await interaction.reply({
+          content: '❌ البوت يحتاج صلاحية Manage Channels.',
+          flags: MessageFlags.Ephemeral,
+        });
+        return true;
+      }
+      await voiceChannel.permissionOverwrites.edit(userId, {
+        ViewChannel: true,
+        Connect: true,
+        Speak: true,
+      });
+      await interaction.reply({
+        content: `✅ تم السماح لـ <@${userId}> بالدخول والظهور في <#${voiceChannel.id}>.`,
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
 
     if (prefix === 'vlog_kick_submit') {
       if (!botMember?.permissions.has(PermissionFlagsBits.MoveMembers)) {
-        await interaction.reply({ content: '❌ البوت يحتاج صلاحية Move Members.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '❌ البوت يحتاج صلاحية Move Members.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
       const target = await guild.members.fetch(userId).catch(() => null);
       if (!target?.voice?.channelId || target.voice.channelId !== voiceChannel.id) {
-        await interaction.reply({ content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
       await target.voice.disconnect('Disconnected via /voice-log panel');
-      await interaction.reply({ content: `✅ تم إخراج <@${userId}> من <#${voiceChannel.id}>.`, flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        content: `✅ تم إخراج <@${userId}> من <#${voiceChannel.id}>.`,
+        flags: MessageFlags.Ephemeral,
+      });
       return true;
     }
 
     if (prefix === 'vlog_mute_submit') {
       if (!botMember?.permissions.has(PermissionFlagsBits.MuteMembers)) {
-        await interaction.reply({ content: '❌ البوت يحتاج صلاحية Mute Members.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '❌ البوت يحتاج صلاحية Mute Members.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
-      const mode = String(interaction.fields.getTextInputValue('mute_state') || '').trim().toLowerCase();
+      const mode = String(interaction.fields.getTextInputValue('mute_state') || '')
+        .trim()
+        .toLowerCase();
       const shouldMute = mode !== 'unmute' && mode !== 'off' && mode !== 'فك';
       const target = await guild.members.fetch(userId).catch(() => null);
       if (!target?.voice?.channelId || target.voice.channelId !== voiceChannel.id) {
-        await interaction.reply({ content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.',
+          flags: MessageFlags.Ephemeral,
+        });
         return true;
       }
       await target.voice.setMute(shouldMute, 'Muted/Unmuted via /voice-log panel');
