@@ -242,7 +242,7 @@ function isUpperManagement(member) {
 async function resolveGuildMember(guild, rawTarget) {
   if (!guild || !rawTarget) return null;
   const cleaned = String(rawTarget).trim();
-  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/);
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
   if (idMatch) {
     return (
       guild.members.cache.get(idMatch[1]) ||
@@ -510,7 +510,7 @@ async function handleMusicButton(interaction) {
 
     const list = state.tracks
       .slice(0, 10)
-      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `\${i}.`}** ${t.title}`)
+      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`)
       .join('\n');
 
     return sendEphemeral(interaction, {
@@ -567,4 +567,191 @@ async function handleVacationButton(interaction) {
       [
         `## ${statusHeadline}`,
         record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
-        record.reason ? `**السبب:** ${record.reason}` : null
+        record.reason ? `**السبب:** ${record.reason}` : null,
+        record.duration ? `**مدة الإجازة:** ${record.duration}` : null,
+        `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .setTimestamp();
+
+  await interaction.update({
+    embeds: [resultEmbed],
+    components: [],
+  });
+
+  if (record.channelId && interaction.channelId !== record.channelId) {
+    const ticketCh = interaction.guild?.channels.cache.get(record.channelId);
+    if (ticketCh?.isTextBased()) {
+      await ticketCh
+        .send({
+          content: record.userId ? `<@${record.userId}>` : undefined,
+          embeds: [resultEmbed],
+        })
+        .catch(() => {});
+    }
+  }
+}
+
+client.on('voiceStateUpdate', (oldState, newState) => {
+  client.voiceTracker
+    .handleVoiceStateUpdate(oldState, newState)
+    .catch((err) => console.error('[VOICE TRACKER ERROR]:', err));
+});
+
+client.on('interactionCreate', async (interaction) => {
+  try {
+    if (interaction.isChatInputCommand()) {
+      const cmd = client.commands.get(interaction.commandName);
+      if (!cmd) return;
+      const cfg = interaction.guildId ? getGuildConfig(interaction.guildId) : {};
+      await cmd.execute(interaction, {
+        pointsService: client.points,
+        pointsLogChannelId: cfg.pointsLogChannelId || null,
+      });
+      return;
+    }
+
+    if (
+      (interaction.isButton() ||
+        interaction.isStringSelectMenu() ||
+        interaction.isModalSubmit()) &&
+      interaction.customId?.startsWith('ticket_')
+    ) {
+      await ticketCmd.handleComponent(interaction);
+      return;
+    }
+
+    if (interaction.isButton() && interaction.customId?.startsWith('shift_')) {
+      await shiftCmd.handleShiftComponent(interaction);
+      return;
+    }
+
+    if (
+      (interaction.isButton() || interaction.isModalSubmit()) &&
+      (interaction.customId === 'vac_open_modal' ||
+        interaction.customId === 'vac_submit_modal')
+    ) {
+      await vacationCmd.handleVacationComponent(interaction);
+      return;
+    }
+
+    if (interaction.isButton()) {
+      if (interaction.customId?.startsWith('music_')) {
+        await handleMusicButton(interaction);
+        return;
+      }
+
+      if (interaction.customId?.startsWith('vac_')) {
+        await handleVacationButton(interaction);
+      }
+    }
+  } catch (error) {
+    console.error('Interaction error:', error);
+    if (interaction.isRepliable()) {
+      await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch(
+        () => {}
+      );
+    }
+  }
+});
+
+client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
+
+client.on('messageCreate', async (message) => {
+  await handleTicketMessage(message);
+
+  if (!message.guild || message.author?.bot) return;
+
+  const { aiChannelId } = getGuildConfig(message.guild.id);
+  const botMentionRegex = message.client.user
+    ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
+    : null;
+  const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
+  const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
+
+  if (!isInAiChannel && !isMentioned) return;
+
+  const cleanPrompt = botMentionRegex
+    ? message.content.replace(botMentionRegex, '').trim()
+    : message.content.trim();
+
+  if (!cleanPrompt) return;
+
+  if (!message.client.ai?.isConfigured()) {
+    await message.channel
+      .send('⚠️ لم يتم ضبط مفتاح `GEMINI_API_KEY` في متغيرات البيئة بعد.')
+      .catch((err) => console.error('[AI CONFIG MSG ERROR]:', err));
+    return;
+  }
+
+  const typingTimer = setInterval(() => {
+    message.channel.sendTyping().catch(() => {});
+  }, 6000);
+
+  try {
+    await message.channel.sendTyping().catch(() => {});
+    const canModerate = canUseAiModeration(message.member, message.guild.id);
+    const historyKey = `${message.guild.id}:${message.channelId}`;
+
+    const { reply, modAction } = await message.client.ai.ask(
+      historyKey,
+      cleanPrompt,
+      message.member?.displayName || message.author.username,
+      { canModerate }
+    );
+
+    let modSummary = '';
+    if (modAction) {
+      const execResult = await executeAiModeration(message, modAction);
+      modSummary = `\n\n${execResult.summary}`;
+    }
+
+    const fullText = `${reply}${modSummary}`.trim();
+    const parts = splitDiscordMessage(fullText);
+
+    for (let i = 0; i < parts.length; i += 1) {
+      try {
+        if (i === 0) {
+          await message.reply(parts[i]);
+        } else {
+          await message.channel.send(parts[i]);
+        }
+      } catch (sendErr) {
+        console.error('[DISCORD REPLY ERROR]:', sendErr);
+        await message.channel.send(parts[i]).catch((fallbackErr) => {
+          console.error('[DISCORD FALLBACK SEND ERROR]:', fallbackErr);
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[AI CHAT ERROR]:', err);
+    await message.channel
+      .send(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
+      .catch((replyErr) => console.error('[AI ERROR REPLY FAILED]:', replyErr));
+  } finally {
+    clearInterval(typingTimer);
+  }
+});
+
+client.once('clientReady', async (c) => {
+  console.log(`Logged in as ${c.user.tag}`);
+  client.voiceTracker.start();
+  try {
+    await registerSlashCommands(c);
+  } catch (err) {
+    console.error('Failed to register slash commands:', err);
+  }
+});
+
+const flushOnExit = async () => {
+  client.voiceTracker.stop();
+  await client.voiceTracker.flushAll().catch(() => {});
+  process.exit(0);
+};
+process.on('SIGINT', flushOnExit);
+process.on('SIGTERM', flushOnExit);
+
+startWebServer({ client });
+client.login(process.env.DISCORD_TOKEN);
