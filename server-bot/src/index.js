@@ -26,13 +26,41 @@ import * as vacationCmd from './commands/vacation.js';
 import * as ticketCmd from './commands/ticket.js';
 import * as musicCmd from './commands/music.js';
 import * as aiCmd from './commands/ai.js';
+import * as aiResetCmd from './commands/ai-reset.js';
 import * as banLogCmd from './commands/ban-log.js';
 import * as warnLogCmd from './commands/warn-log.js';
 import * as softWarnLogCmd from './commands/soft-warn-log.js';
 import * as pointsCmd from './commands/points.js';
 import { getAiConfig, canUseAiModeration } from './commands/ai.js';
 
-const POINTS_LOG_CHANNEL_ID = process.env.POINTS_LOG_CHANNEL_ID || null;
+process.on('unhandledRejection', (err) => {
+  console.error('[UNHANDLED REJECTION]:', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]:', err);
+});
+
+function getGuildConfig(guildId) {
+  const store = loadStore();
+  const cfg = store?.guildConfigs?.[guildId] || {};
+  const aiCfg = getAiConfig(guildId) || {};
+
+  return {
+    pointsLogChannelId: cfg.pointsLogChannelId || process.env.POINTS_LOG_CHANNEL_ID || null,
+    aiChannelId: cfg.aiChannelId || aiCfg.aiChannelId || process.env.AI_CHANNEL_ID || null,
+    banLogChannelId:
+      cfg.banLogChannelId || aiCfg.banLogChannelId || process.env.BAN_LOG_CHANNEL_ID || null,
+    warnLogChannelId:
+      cfg.warnLogChannelId || aiCfg.warnLogChannelId || process.env.WARN_LOG_CHANNEL_ID || null,
+    softWarnLogChannelId:
+      cfg.softWarnLogChannelId ||
+      aiCfg.softWarnLogChannelId ||
+      process.env.SOFT_WARN_LOG_CHANNEL_ID ||
+      null,
+    modLogChannelId: cfg.modLogChannelId || process.env.MOD_LOG_CHANNEL_ID || null,
+  };
+}
 
 // محوّل بسيط لربط PointsService بملف store.js الحالي بدون كسر أي شيء
 const storeAdapter = {
@@ -43,7 +71,204 @@ const storeAdapter = {
 
     const tx = {
       async getOrCreateUserPoints(guildId, userId) {
-        const key = `\${guildId}:${userId}`; if (!store.pointsUsers[key]) { store.pointsUsers[key] = { guild_id: guildId, user_id: userId, balance: 0, voice_seconds_acc: 0, }; } return store.pointsUsers[key]; }, async updateVoiceAcc(guildId, userId, remainderSeconds) { const row = await tx.getOrCreateUserPoints(guildId, userId); row.voice_seconds_acc = remainderSeconds; }, async incrementBalance(guildId, userId, delta) { const row = await tx.getOrCreateUserPoints(guildId, userId); row.balance = Number(((row.balance \vert{}\vert{} 0) + Number(delta)).toFixed(2)); }, async setBalance(guildId, userId, nextBalance) { const row = await tx.getOrCreateUserPoints(guildId, userId); row.balance = Number(Number(nextBalance).toFixed(2)); }, async hasTransaction(guildId, referenceId) { return store.pointTransactions.some( (t) => t.guild_id === guildId && t.reference_id === referenceId ); }, async insertTransaction({ guildId, userId, delta, source, referenceId, reason }) { store.pointTransactions.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, guild_id: guildId, user_id: userId, delta, source, reference_id: referenceId, reason, created_at: new Date().toISOString(), }); }, async getTodayPointsBySource(guildId, userId, source) { const today = new Date().toISOString().slice(0, 10); return store.pointTransactions .filter( (t) => t.guild_id === guildId && t.user_id === userId && t.source === source && String(t.created_at).startsWith(today) ) .reduce((sum, t) => sum + Number(t.delta \vert{}\vert{} 0), 0); }, async getLeaderboard(guildId, limit) { return Object.values(store.pointsUsers) .filter((u) => u.guild_id === guildId) .sort((a, b) => (b.balance \vert{}\vert{} 0) - (a.balance \vert{}\vert{} 0)) .slice(0, limit); }, };  const result = await fn(tx); saveStore(store); return result; }, async getOrCreateUserPoints(guildId, userId) { return storeAdapter.transaction((tx) => tx.getOrCreateUserPoints(guildId, userId)); }, async getLeaderboard(guildId, limit) { return storeAdapter.transaction((tx) => tx.getLeaderboard(guildId, limit)); }, };  const client = new Client({ intents: [ GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildModeration, ], });  client.commands = new Collection(); client.logger = new LoggerService(client); client.music = new MusicService(); client.ai = new AiService(); client.points = new PointsService(storeAdapter);  client.voiceTracker = new VoiceTracker(client.points, { dailyVoiceCapPoints: Number(process.env.DAILY_VOICE_CAP_POINTS \vert{}\vert{} 12), flushIntervalMs: 60_000, });  client.voiceTracker.onPointsAwarded = async ({ guildId, userId, earned, balance, source, reason, }) => { if (guildId && process.env.GUILD_ID && guildId !== process.env.GUILD_ID) return; await sendPointsLog({ client, logChannelId: POINTS_LOG_CHANNEL_ID, userId, earned, balance, source, reason, }).catch((err) => console.error('[VOICE POINTS LOG ERROR]:', err)); };  for (const cmd of [ buildCmd, shiftCmd, vacationCmd, ticketCmd, musicCmd, aiCmd, banLogCmd, warnLogCmd, softWarnLogCmd, pointsCmd, ]) { if (cmd?.data?.name && typeof cmd.execute === 'function') { client.commands.set(cmd.data.name, cmd); } }  registerAuditLogs(client, client.logger);  function getUpperMgmtRoleId() { return ( process.env.UPPER_MANAGEMENT_ROLE_ID \vert{}\vert{} process.env.VACATION_APPROVER_ROLE_ID \vert{}\vert{} process.env.TICKET_STAFF_ROLE_ID \vert{}\vert{} null ); }  function isUpperManagement(member) { if (!member) return false; if ( member.permissions?.has(PermissionFlagsBits.Administrator) \vert{}\vert{} member.permissions?.has(PermissionFlagsBits.ManageGuild) ) { return true; } const roleId = getUpperMgmtRoleId(); return roleId ? member.roles?.cache?.has(roleId) : false; }  async function resolveGuildMember(guild, rawTarget) { if (!guild \vert{}\vert{} !rawTarget) return null; const cleaned = String(rawTarget).trim(); const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/); if (idMatch) { return ( guild.members.cache.get(idMatch[1]) \vert{}\vert{} (await guild.members.fetch(idMatch[1]).catch(() => null)) ); }  const normalized = cleaned.replace(/^@/, '').toLowerCase(); const cachedMatch = guild.members.cache.find( (m) => m.user.username.toLowerCase() === normalized \vert{}\vert{} m.displayName.toLowerCase() === normalized \vert{}\vert{} m.user.tag.toLowerCase() === normalized ); if (cachedMatch) return cachedMatch;  const members = await guild.members.fetch().catch(() => null); if (!members) return null;  return ( members.find( (m) => m.user.username.toLowerCase() === normalized \vert{}\vert{} m.displayName.toLowerCase() === normalized \vert{}\vert{} m.user.tag.toLowerCase() === normalized ) \vert{}\vert{} null ); }  async function executeAiModeration(message, modAction) { const guild = message.guild; const cfg = getAiConfig(guild.id); const targetMember = await resolveGuildMember(guild, modAction.target);  if (!targetMember) { return { ok: false, summary: `لم أتمكن من العثور على العضو (${modAction.target}) في السيرفر.`,
+        const key = `${guildId}:${userId}`;
+        if (!store.pointsUsers[key]) {
+          store.pointsUsers[key] = {
+            guild_id: guildId,
+            user_id: userId,
+            balance: 0,
+            voice_seconds_acc: 0,
+          };
+        }
+        return store.pointsUsers[key];
+      },
+      async updateVoiceAcc(guildId, userId, remainderSeconds) {
+        const row = await tx.getOrCreateUserPoints(guildId, userId);
+        row.voice_seconds_acc = remainderSeconds;
+      },
+      async incrementBalance(guildId, userId, delta) {
+        const row = await tx.getOrCreateUserPoints(guildId, userId);
+        row.balance = Number(((row.balance || 0) + Number(delta)).toFixed(2));
+      },
+      async setBalance(guildId, userId, nextBalance) {
+        const row = await tx.getOrCreateUserPoints(guildId, userId);
+        row.balance = Number(Number(nextBalance).toFixed(2));
+      },
+      async hasTransaction(guildId, referenceId) {
+        return store.pointTransactions.some(
+          (t) => t.guild_id === guildId && t.reference_id === referenceId
+        );
+      },
+      async insertTransaction({ guildId, userId, delta, source, referenceId, reason }) {
+        store.pointTransactions.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          guild_id: guildId,
+          user_id: userId,
+          delta,
+          source,
+          reference_id: referenceId,
+          reason,
+          created_at: new Date().toISOString(),
+        });
+      },
+      async getTodayPointsBySource(guildId, userId, source) {
+        const today = new Date().toISOString().slice(0, 10);
+        return store.pointTransactions
+          .filter(
+            (t) =>
+              t.guild_id === guildId &&
+              t.user_id === userId &&
+              t.source === source &&
+              String(t.created_at).startsWith(today)
+          )
+          .reduce((sum, t) => sum + Number(t.delta || 0), 0);
+      },
+      async getLeaderboard(guildId, limit) {
+        return Object.values(store.pointsUsers)
+          .filter((u) => u.guild_id === guildId)
+          .sort((a, b) => (b.balance || 0) - (a.balance || 0))
+          .slice(0, limit);
+      },
+    };
+
+    const result = await fn(tx);
+    saveStore(store);
+    return result;
+  },
+  async getOrCreateUserPoints(guildId, userId) {
+    return storeAdapter.transaction((tx) => tx.getOrCreateUserPoints(guildId, userId));
+  },
+  async getLeaderboard(guildId, limit) {
+    return storeAdapter.transaction((tx) => tx.getLeaderboard(guildId, limit));
+  },
+};
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildModeration,
+  ],
+});
+
+client.commands = new Collection();
+client.logger = new LoggerService(client);
+client.music = new MusicService();
+client.ai = new AiService();
+client.points = new PointsService(storeAdapter);
+
+client.voiceTracker = new VoiceTracker(client.points, {
+  dailyVoiceCapPoints: Number(process.env.DAILY_VOICE_CAP_POINTS || 12),
+  flushIntervalMs: 60_000,
+});
+
+client.voiceTracker.onPointsAwarded = async ({
+  guildId,
+  userId,
+  earned,
+  balance,
+  source,
+  reason,
+}) => {
+  if (!guildId) return;
+  const { pointsLogChannelId } = getGuildConfig(guildId);
+  await sendPointsLog({
+    client,
+    logChannelId: pointsLogChannelId,
+    userId,
+    earned,
+    balance,
+    source,
+    reason,
+  }).catch((err) => console.error('[VOICE POINTS LOG ERROR]:', err));
+};
+
+for (const cmd of [
+  buildCmd,
+  shiftCmd,
+  vacationCmd,
+  ticketCmd,
+  musicCmd,
+  aiCmd,
+  aiResetCmd,
+  banLogCmd,
+  warnLogCmd,
+  softWarnLogCmd,
+  pointsCmd,
+]) {
+  if (cmd?.data?.name && typeof cmd.execute === 'function') {
+    client.commands.set(cmd.data.name, cmd);
+  }
+}
+
+registerAuditLogs(client, client.logger);
+
+function getUpperMgmtRoleId() {
+  return (
+    process.env.UPPER_MANAGEMENT_ROLE_ID ||
+    process.env.VACATION_APPROVER_ROLE_ID ||
+    process.env.TICKET_STAFF_ROLE_ID ||
+    null
+  );
+}
+
+function isUpperManagement(member) {
+  if (!member) return false;
+  if (
+    member.permissions?.has(PermissionFlagsBits.Administrator) ||
+    member.permissions?.has(PermissionFlagsBits.ManageGuild)
+  ) {
+    return true;
+  }
+  const roleId = getUpperMgmtRoleId();
+  return roleId ? member.roles?.cache?.has(roleId) : false;
+}
+
+async function resolveGuildMember(guild, rawTarget) {
+  if (!guild || !rawTarget) return null;
+  const cleaned = String(rawTarget).trim();
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
+  if (idMatch) {
+    return (
+      guild.members.cache.get(idMatch[1]) ||
+      (await guild.members.fetch(idMatch[1]).catch(() => null))
+    );
+  }
+
+  const normalized = cleaned.replace(/^@/, '').toLowerCase();
+  const cachedMatch = guild.members.cache.find(
+    (m) =>
+      m.user.username.toLowerCase() === normalized ||
+      m.displayName.toLowerCase() === normalized ||
+      m.user.tag.toLowerCase() === normalized
+  );
+  if (cachedMatch) return cachedMatch;
+
+  const members = await guild.members.fetch().catch(() => null);
+  if (!members) return null;
+
+  return (
+    members.find(
+      (m) =>
+        m.user.username.toLowerCase() === normalized ||
+        m.displayName.toLowerCase() === normalized ||
+        m.user.tag.toLowerCase() === normalized
+    ) || null
+  );
+}
+
+async function executeAiModeration(message, modAction) {
+  const guild = message.guild;
+  const cfg = getGuildConfig(guild.id);
+  const targetMember = await resolveGuildMember(guild, modAction.target);
+
+  if (!targetMember) {
+    return {
+      ok: false,
+      summary: `لم أتمكن من العثور على العضو (${modAction.target}) في السيرفر.`,
     };
   }
 
@@ -65,10 +290,89 @@ const storeAdapter = {
     if (!targetMember.bannable) {
       return {
         ok: false,
-        summary: `لا أملك صلاحية كافية لعمل بان لـ <@${targetMember.id}>.`, }; }  await targetMember.ban({ reason: `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`, });  const store = loadStore(); if (!Array.isArray(store.aiModLogs)) store.aiModLogs = []; store.aiModLogs.push({ type: 'ban', targetId: targetMember.id, targetTag: targetMember.user.tag, moderatorId: message.author.id, moderatorTag: message.author.tag, reason: modAction.reason, createdAt: new Date().toISOString(), }); saveStore(store);  if (cfg.banLogChannelId) { const banCh = guild.channels.cache.get(cfg.banLogChannelId); if (banCh?.isTextBased()) { await banCh .send({ embeds: [ new EmbedBuilder() .setColor(0xed4245) .setTitle('🔨 لوج بان — شات AI') .setDescription( [ `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`, `**السبب:** ${modAction.reason}`,
-                    `**تم بواسطة:** <@${message.author.id}>`, ].join('\n') ) .setTimestamp(), ], }) .catch((err) => console.error('[BAN LOG SEND ERROR]:', err)); } }  return { ok: true, summary: `تم عمل بان لـ <@${targetMember.id}> بنجاح — السبب: ${modAction.reason}.`, }; }  const isSoft = modAction.type === 'soft_warn'; const store = loadStore(); if (!Array.isArray(store.warnings)) store.warnings = []; store.warnings.push({ severity: isSoft ? 'soft' : 'normal', targetId: targetMember.id, targetTag: targetMember.user.tag, moderatorId: message.author.id, moderatorTag: message.author.tag, reason: modAction.reason, createdAt: new Date().toISOString(), }); saveStore(store);  const targetLogChannelId = isSoft ? cfg.softWarnLogChannelId \vert{}\vert{} cfg.warnLogChannelId : cfg.warnLogChannelId;  if (targetLogChannelId) { const warnCh = guild.channels.cache.get(targetLogChannelId); if (warnCh?.isTextBased()) { await warnCh .send({ embeds: [ new EmbedBuilder() .setColor(isSoft ? 0xfee75c : 0xf59e0b) .setTitle( isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI' ) .setDescription( [ `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
+        summary: `لا أملك صلاحية كافية لعمل بان لـ <@${targetMember.id}>.`,
+      };
+    }
+
+    await targetMember.ban({
+      reason: `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`,
+    });
+
+    const store = loadStore();
+    if (!Array.isArray(store.aiModLogs)) store.aiModLogs = [];
+    store.aiModLogs.push({
+      type: 'ban',
+      targetId: targetMember.id,
+      targetTag: targetMember.user.tag,
+      moderatorId: message.author.id,
+      moderatorTag: message.author.tag,
+      reason: modAction.reason,
+      createdAt: new Date().toISOString(),
+    });
+    saveStore(store);
+
+    if (cfg.banLogChannelId) {
+      const banCh = guild.channels.cache.get(cfg.banLogChannelId);
+      if (banCh?.isTextBased()) {
+        await banCh
+          .send({
+            embeds: [
+              new EmbedBuilder()
+                .setColor(0xed4245)
+                .setTitle('🔨 لوج بان — شات AI')
+                .setDescription(
+                  [
+                    `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`,
+                    `**السبب:** ${modAction.reason}`,
+                    `**تم بواسطة:** <@${message.author.id}>`,
+                  ].join('\n')
+                )
+                .setTimestamp(),
+            ],
+          })
+          .catch((err) => console.error('[BAN LOG SEND ERROR]:', err));
+      }
+    }
+
+    return {
+      ok: true,
+      summary: `تم عمل بان لـ <@${targetMember.id}> بنجاح — السبب: ${modAction.reason}.`,
+    };
+  }
+
+  const isSoft = modAction.type === 'soft_warn';
+  const store = loadStore();
+  if (!Array.isArray(store.warnings)) store.warnings = [];
+  store.warnings.push({
+    severity: isSoft ? 'soft' : 'normal',
+    targetId: targetMember.id,
+    targetTag: targetMember.user.tag,
+    moderatorId: message.author.id,
+    moderatorTag: message.author.tag,
+    reason: modAction.reason,
+    createdAt: new Date().toISOString(),
+  });
+  saveStore(store);
+
+  const targetLogChannelId = isSoft
+    ? cfg.softWarnLogChannelId || cfg.warnLogChannelId
+    : cfg.warnLogChannelId;
+
+  if (targetLogChannelId) {
+    const warnCh = guild.channels.cache.get(targetLogChannelId);
+    if (warnCh?.isTextBased()) {
+      await warnCh
+        .send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(isSoft ? 0xfee75c : 0xf59e0b)
+              .setTitle(isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI')
+              .setDescription(
+                [
+                  `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
                   `**العضو:** <@${targetMember.id}> (${targetMember.user.tag})`,
-                  `**السبب:** ${modAction.reason}`, `**تم بواسطة:** <@${message.author.id}>`,
+                  `**السبب:** ${modAction.reason}`,
+                  `**تم بواسطة:** <@${message.author.id}>`,
                 ].join('\n')
               )
               .setTimestamp(),
@@ -80,7 +384,48 @@ const storeAdapter = {
 
   return {
     ok: true,
-    summary: `تم تسجيل ${isSoft ? 'سوفت وورن' : 'تحذير'} لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`, }; }  function splitDiscordMessage(text, maxLen = 1950) { if (text.length <= maxLen) return [text]; const chunks = []; let start = 0; while (start < text.length) { let end = Math.min(start + maxLen, text.length); if (end < text.length) { const lastNewline = text.lastIndexOf('\n', end); if (lastNewline > start + 400) { end = lastNewline; } } chunks.push(text.slice(start, end)); start = end; } return chunks; }  async function registerSlashCommands(botClient) { if (!process.env.DISCORD_TOKEN) { console.warn('DISCORD_TOKEN is missing; skipping slash command registration.'); return; }  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN); const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());  if (process.env.GUILD_ID) { await rest.put( Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID), { body } ); console.log( `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.` ); } else { await rest.put(Routes.applicationCommands(botClient.user.id), { body }); console.log(`Registered ${body.length} global slash commands.`);
+    summary: `تم تسجيل ${isSoft ? 'سوفت وورن' : 'تحذير'} لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`,
+  };
+}
+
+function splitDiscordMessage(text, maxLen = 1950) {
+  if (text.length <= maxLen) return [text];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxLen, text.length);
+    if (end < text.length) {
+      const lastNewline = text.lastIndexOf('\n', end);
+      if (lastNewline > start + 400) {
+        end = lastNewline;
+      }
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+async function registerSlashCommands(botClient) {
+  if (!process.env.DISCORD_TOKEN) {
+    console.warn('DISCORD_TOKEN is missing; skipping slash command registration.');
+    return;
+  }
+
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());
+
+  if (process.env.GUILD_ID) {
+    await rest.put(
+      Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
+      { body }
+    );
+    console.log(
+      `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`
+    );
+  } else {
+    await rest.put(Routes.applicationCommands(botClient.user.id), { body });
+    console.log(`Registered ${body.length} global slash commands.`);
   }
 }
 
@@ -135,7 +480,14 @@ async function handleMusicButton(interaction) {
 
     const list = state.tracks
       .slice(0, 10)
-      .map((t, i) => `**\${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`) .join('\n');  return sendEphemeral(interaction, { embeds: [ new EmbedBuilder() .setColor(0x5865f2) .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
+      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`)
+      .join('\n');
+
+    return sendEphemeral(interaction, {
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
       ],
     });
   }
@@ -180,9 +532,14 @@ async function handleVacationButton(interaction) {
 
   const resultEmbed = new EmbedBuilder()
     .setColor(isApproved ? 0x57f287 : 0xed4245)
-    .setTitle(`🏖️ طلب إجازة #${id}`) .setDescription( [ `## ${statusHeadline}`,
-        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null, record.reason ? `**السبب:** ${record.reason}` : null,
-        record.duration ? `**مدة الإجازة:** ${record.duration}` : null, `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
+    .setTitle(`🏖️ طلب إجازة #${id}`)
+    .setDescription(
+      [
+        `## ${statusHeadline}`,
+        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
+        record.reason ? `**السبب:** ${record.reason}` : null,
+        record.duration ? `**مدة الإجازة:** ${record.duration}` : null,
+        `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
       ]
         .filter(Boolean)
         .join('\n')
@@ -199,7 +556,82 @@ async function handleVacationButton(interaction) {
     if (ticketCh?.isTextBased()) {
       await ticketCh
         .send({
-          content: record.userId ? `<@${record.userId}>` : undefined, embeds: [resultEmbed], }) .catch(() => {}); } } }  client.on('voiceStateUpdate', (oldState, newState) => { client.voiceTracker .handleVoiceStateUpdate(oldState, newState) .catch((err) => console.error('[VOICE TRACKER ERROR]:', err)); });  client.on('interactionCreate', async (interaction) => { try { if (interaction.isChatInputCommand()) { const cmd = client.commands.get(interaction.commandName); if (!cmd) return; await cmd.execute(interaction, { pointsService: client.points, pointsLogChannelId: POINTS_LOG_CHANNEL_ID, }); return; }  if ( (interaction.isButton() \vert{}\vert{} interaction.isStringSelectMenu() \vert{}\vert{} interaction.isModalSubmit()) && interaction.customId?.startsWith('ticket_') ) { await ticketCmd.handleComponent(interaction); return; }  if ( (interaction.isButton() \vert{}\vert{} interaction.isModalSubmit()) && (interaction.customId === 'vac_open_modal' \vert{}\vert{} interaction.customId === 'vac_submit_modal') ) { await vacationCmd.handleVacationComponent(interaction); return; }  if (interaction.isButton()) { if (interaction.customId?.startsWith('music_')) { await handleMusicButton(interaction); return; }  if (interaction.customId?.startsWith('vac_')) { await handleVacationButton(interaction); } } } catch (error) { console.error('Interaction error:', error); if (interaction.isRepliable()) { await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch( () => {} ); } } });  client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));  client.on('messageCreate', async (message) => { await handleTicketMessage(message);  if (!message.guild \vert{}\vert{} message.author?.bot) return;  const { aiChannelId } = getAiConfig(message.guild.id); const botMentionRegex = message.client.user ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
+          content: record.userId ? `<@${record.userId}>` : undefined,
+          embeds: [resultEmbed],
+        })
+        .catch(() => {});
+    }
+  }
+}
+
+client.on('voiceStateUpdate', (oldState, newState) => {
+  client.voiceTracker
+    .handleVoiceStateUpdate(oldState, newState)
+    .catch((err) => console.error('[VOICE TRACKER ERROR]:', err));
+});
+
+client.on('interactionCreate', async (interaction) => {
+  try {
+    if (interaction.isChatInputCommand()) {
+      const cmd = client.commands.get(interaction.commandName);
+      if (!cmd) return;
+      const cfg = interaction.guildId ? getGuildConfig(interaction.guildId) : {};
+      await cmd.execute(interaction, {
+        pointsService: client.points,
+        pointsLogChannelId: cfg.pointsLogChannelId || null,
+      });
+      return;
+    }
+
+    if (
+      (interaction.isButton() ||
+        interaction.isStringSelectMenu() ||
+        interaction.isModalSubmit()) &&
+      interaction.customId?.startsWith('ticket_')
+    ) {
+      await ticketCmd.handleComponent(interaction);
+      return;
+    }
+
+    if (
+      (interaction.isButton() || interaction.isModalSubmit()) &&
+      (interaction.customId === 'vac_open_modal' ||
+        interaction.customId === 'vac_submit_modal')
+    ) {
+      await vacationCmd.handleVacationComponent(interaction);
+      return;
+    }
+
+    if (interaction.isButton()) {
+      if (interaction.customId?.startsWith('music_')) {
+        await handleMusicButton(interaction);
+        return;
+      }
+
+      if (interaction.customId?.startsWith('vac_')) {
+        await handleVacationButton(interaction);
+      }
+    }
+  } catch (error) {
+    console.error('Interaction error:', error);
+    if (interaction.isRepliable()) {
+      await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch(
+        () => {}
+      );
+    }
+  }
+});
+
+client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
+
+client.on('messageCreate', async (message) => {
+  await handleTicketMessage(message);
+
+  if (!message.guild || message.author?.bot) return;
+
+  const { aiChannelId } = getGuildConfig(message.guild.id);
+  const botMentionRegex = message.client.user
+    ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
     : null;
   const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
   const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
@@ -238,4 +670,53 @@ async function handleVacationButton(interaction) {
     let modSummary = '';
     if (modAction) {
       const execResult = await executeAiModeration(message, modAction);
-      modSummary = `\n\n${execResult.summary}`; }  const fullText = `${
+      modSummary = `\n\n${execResult.summary}`;
+    }
+
+    const fullText = `${reply}${modSummary}`.trim();
+    const parts = splitDiscordMessage(fullText);
+
+    for (let i = 0; i < parts.length; i += 1) {
+      try {
+        if (i === 0) {
+          await message.reply(parts[i]);
+        } else {
+          await message.channel.send(parts[i]);
+        }
+      } catch (sendErr) {
+        console.error('[DISCORD REPLY ERROR]:', sendErr);
+        await message.channel.send(parts[i]).catch((fallbackErr) => {
+          console.error('[DISCORD FALLBACK SEND ERROR]:', fallbackErr);
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[AI CHAT ERROR]:', err);
+    await message.channel
+      .send(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
+      .catch((replyErr) => console.error('[AI ERROR REPLY FAILED]:', replyErr));
+  } finally {
+    clearInterval(typingTimer);
+  }
+});
+
+client.once('clientReady', async (c) => {
+  console.log(`Logged in as ${c.user.tag}`);
+  client.voiceTracker.start();
+  try {
+    await registerSlashCommands(c);
+  } catch (err) {
+    console.error('Failed to register slash commands:', err);
+  }
+});
+
+const flushOnExit = async () => {
+  client.voiceTracker.stop();
+  await client.voiceTracker.flushAll().catch(() => {});
+  process.exit(0);
+};
+process.on('SIGINT', flushOnExit);
+process.on('SIGTERM', flushOnExit);
+
+startWebServer();
+client.login(process.env.DISCORD_TOKEN);
