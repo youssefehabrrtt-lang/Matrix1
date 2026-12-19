@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   SlashCommandBuilder,
   EmbedBuilder,
@@ -9,26 +7,17 @@ import {
   ChannelType,
   MessageFlags,
   PermissionFlagsBits,
-  AttachmentBuilder,
 } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
 import { sendPointsLog } from '../services/pointsLogger.js';
 
-const SHIFT_BANNER_URL = process.env.SHIFT_BANNER_URL || null;
-const SHIFT_BANNER_FILE = path.resolve(process.cwd(), 'assets', 'shift-banner.png');
+const DEFAULT_SHIFT_BANNER_URL =
+  'https://media.discordapp.net/attachments/1572375680455417999/1583531764377456792/Gemini_Generated_Image_995a0da61139a497.jpeg';
 
-function buildBannerPayload() {
-  if (SHIFT_BANNER_URL && /^https?:\/\//i.test(SHIFT_BANNER_URL)) {
-    return { imageUrl: SHIFT_BANNER_URL, files: [] };
-  }
-  if (fs.existsSync(SHIFT_BANNER_FILE)) {
-    const fileName = 'shift-banner.png';
-    return {
-      imageUrl: `attachment://${fileName}`,
-      files: [new AttachmentBuilder(SHIFT_BANNER_FILE, { name: fileName })],
-    };
-  }
-  return { imageUrl: null, files: [] };
+function getShiftBannerUrl() {
+  const envUrl = process.env.SHIFT_BANNER_URL && String(process.env.SHIFT_BANNER_URL).trim();
+  if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
+  return DEFAULT_SHIFT_BANNER_URL;
 }
 
 function getShiftLogChannelId(guildId) {
@@ -50,8 +39,7 @@ function getPointsLogChannelId(guildId) {
 }
 
 export function buildShiftPanelEmbed() {
-  const { imageUrl } = buildBannerPayload();
-  const embed = new EmbedBuilder()
+  return new EmbedBuilder()
     .setColor(0x5865f2)
     .setDescription(
       [
@@ -59,10 +47,8 @@ export function buildShiftPanelEmbed() {
         '## سجّل دخولك أو غادر الشِفت من الأزرار بالأسفل',
         'سيتم تسجيل وقت الدخول والخروج وحساب مدة الشِفت تلقائياً.',
       ].join('\n')
-    );
-
-  if (imageUrl) embed.setImage(imageUrl);
-  return embed;
+    )
+    .setImage(getShiftBannerUrl());
 }
 
 export function buildShiftPanelComponents() {
@@ -82,12 +68,31 @@ export function buildShiftPanelComponents() {
   ];
 }
 
-async function sendShiftLogEmbed(guild, embed, files = []) {
+export async function publishShiftPanel(channel, { guildId, logChannelId } = {}) {
+  if (!channel?.isTextBased()) return null;
+
+  const targetGuildId = guildId || channel.guildId;
+  if (logChannelId && targetGuildId) {
+    const store = loadStore();
+    store.guildConfigs ??= {};
+    store.guildConfigs[targetGuildId] ??= {};
+    store.guildConfigs[targetGuildId].shiftLogChannelId = logChannelId;
+    store.guildConfigs[targetGuildId].updatedAt = new Date().toISOString();
+    saveStore(store);
+  }
+
+  return channel.send({
+    embeds: [buildShiftPanelEmbed()],
+    components: buildShiftPanelComponents(),
+  });
+}
+
+async function sendShiftLogEmbed(guild, embed) {
   const logChannelId = getShiftLogChannelId(guild.id);
   if (!logChannelId) return;
   const ch = guild.channels.cache.get(logChannelId);
   if (ch?.isTextBased()) {
-    await ch.send({ embeds: [embed], files }).catch(() => {});
+    await ch.send({ embeds: [embed] }).catch(() => {});
   }
 }
 
@@ -113,7 +118,6 @@ async function startShiftForUser(interaction) {
   };
   saveStore(store);
 
-  const { imageUrl, files } = buildBannerPayload();
   const embed = new EmbedBuilder()
     .setColor(0x2ecc71)
     .setDescription(
@@ -122,14 +126,13 @@ async function startShiftForUser(interaction) {
         `## المشرف: <@${userId}>`,
         `**وقت البدء:** <t:${Math.floor(now / 1000)}:F>`,
       ].join('\n')
-    );
-  if (imageUrl) embed.setImage(imageUrl);
+    )
+    .setImage(getShiftBannerUrl());
 
-  await sendShiftLogEmbed(interaction.guild, embed, files);
+  await sendShiftLogEmbed(interaction.guild, embed);
 
   return interaction.reply({
     embeds: [embed],
-    files,
     flags: MessageFlags.Ephemeral,
   });
 }
@@ -179,7 +182,6 @@ async function endShiftForUser(interaction) {
     if (res?.balance !== undefined) newBalance = res.balance;
   }
 
-  const { imageUrl, files } = buildBannerPayload();
   const embed = new EmbedBuilder()
     .setColor(0xe67e22)
     .setDescription(
@@ -192,10 +194,10 @@ async function endShiftForUser(interaction) {
       ]
         .filter(Boolean)
         .join('\n')
-    );
-  if (imageUrl) embed.setImage(imageUrl);
+    )
+    .setImage(getShiftBannerUrl());
 
-  await sendShiftLogEmbed(interaction.guild, embed, files);
+  await sendShiftLogEmbed(interaction.guild, embed);
 
   if (earnedPoints > 0 && newBalance !== null) {
     const pointsLogChannelId = getPointsLogChannelId(interaction.guildId);
@@ -212,7 +214,6 @@ async function endShiftForUser(interaction) {
 
   return interaction.reply({
     embeds: [embed],
-    files,
     flags: MessageFlags.Ephemeral,
   });
 }
@@ -264,19 +265,9 @@ export async function execute(interaction) {
     const panelChannel = interaction.options.getChannel('channel') || interaction.channel;
     const logChannel = interaction.options.getChannel('log-channel');
 
-    if (logChannel) {
-      const store = loadStore();
-      store.guildConfigs ??= {};
-      store.guildConfigs[interaction.guildId] ??= {};
-      store.guildConfigs[interaction.guildId].shiftLogChannelId = logChannel.id;
-      saveStore(store);
-    }
-
-    const { files } = buildBannerPayload();
-    await panelChannel.send({
-      embeds: [buildShiftPanelEmbed()],
-      components: buildShiftPanelComponents(),
-      files,
+    await publishShiftPanel(panelChannel, {
+      guildId: interaction.guildId,
+      logChannelId: logChannel?.id,
     });
 
     return interaction.reply({
