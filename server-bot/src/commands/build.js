@@ -96,7 +96,6 @@ const ROLES_CONFIG = [
 export const data = new SlashCommandBuilder()
   .setName('build')
   .setDescription('بناء هيكل السيرفر والرولات ونشر القواعد واللوحات وربط اللوجات تلقائياً')
-  .setNameLocalization('ar', 'بناء')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 function normalizeChannelName(name) {
