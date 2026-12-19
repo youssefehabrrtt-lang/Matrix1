@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تحكم البوت — لوحة السيرفر</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6edf3; margin: 0; padding: 24px; }
+    .wrap { max-width: 900px; margin: auto; display: grid; gap: 18px; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 18px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; font-size: 13px; color: #9da7b3; margin-bottom: 6px; }
+    input, select, textarea, button {
+      width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid #30363d;
+      background: #0d1117; color: #e6edf3; padding: 10px 12px; font-size: 14px;
+    }
+    textarea { min-height: 95px; resize: vertical; }
+    button { background: #5865f2; border: none; font-weight: 700; cursor: pointer; margin-top: 10px; }
+    button:hover { opacity: 0.92; }
+    .status { margin-top: 10px; font-size: 13px; white-space: pre-wrap; color: #7ee787; }
+    .err { color: #ff7b72; }
+    .hist-item { border-top: 1px solid #21262d; padding: 10px 0; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>🎛️ تحكم البوت المباشر</h2>
+      <div class="row">
+        <div>
+          <label>رمز الدخول (DASHBOARD_TOKEN)</label>
+          <input id="token" type="password" placeholder="لو مش مضبوط سيبه فاضي" />
+        </div>
+        <div>
+          <label>حالة الاتصال</label>
+          <input id="botStatus" type="text" readonly value="جاري التحميل..." />
+        </div>
+      </div>
+      <button onclick="loadOverview()">تحديث الرومات والأعضاء</button>
+    </div>
+
+    <div class="card">
+      <h3>📢 إرسال رسالة في روم</h3>
+      <label>اختر الروم</label>
+      <select id="channelSelect"></select>
+      <div class="row" style="margin-top:10px;">
+        <div>
+          <label>عنوان Embed (اختياري)</label>
+          <input id="embedTitle" type="text" placeholder="مثال: إعلان إداري" />
+        </div>
+        <div>
+          <label>لون Embed (Hex)</label>
+          <input id="embedColor" type="text" value="5865f2" />
+        </div>
+      </div>
+      <label style="margin-top:10px;">النص (مثال: السلام عليكم)</label>
+      <textarea id="channelMsg" placeholder="اكتب الرسالة هنا..."></textarea>
+      <button onclick="sendToChannel()">إرسال للروم</button>
+      <div id="channelStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>✉️ إرسال على الخاص (DM) لشخص أو أكتر</h3>
+      <label>اختيار عضو سريع (اختياري)</label>
+      <select id="memberQuick" onchange="pickMember()">
+        <option value="">-- اختر عضو لإضافة ID بتاعه --</option>
+      </select>
+      <label style="margin-top:10px;">IDs الأشخاص (أكتر من ID مفصول بفاصلة أو سطر جديد)</label>
+      <textarea id="dmTargets" style="min-height:65px;" placeholder="123456789012345678, 987654321098765432"></textarea>
+      <label style="margin-top:10px;">الرسالة</label>
+      <textarea id="dmMsg" placeholder="السلام عليكم..."></textarea>
+      <label style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+        <input id="dmEmbed" type="checkbox" style="width:auto;" /> إرسال كـ Embed
+      </label>
+      <button onclick="sendDm()">إرسال على الخاص</button>
+      <div id="dmStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>🕒 آخر الرسائل المرسلة</h3>
+      <div id="history"></div>
+    </div>
+  </div>
+
+  <script>
+    const headers = () => {
+      const t = document.getElementById('token').value.trim();
+      return t ? { 'Content-Type': 'application/json', 'x-dashboard-token': t } : { 'Content-Type': 'application/json' };
+    };
+
+    async function loadOverview() {
+      const statusEl = document.getElementById('botStatus');
+      try {
+        const res = await fetch('/api/overview', { headers: headers() });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+
+        statusEl.value = `متصل: ${data.botTag} — ${data.guild.name}`;
+        const chSel = document.getElementById('channelSelect');
+        chSel.innerHTML = data.channels.map(c => `<option value="${c.id}">#${c.name}</option>`).join('');
+
+        const mSel = document.getElementById('memberQuick');
+        mSel.innerHTML = '<option value="">-- اختر عضو لإضافة ID بتاعه --</option>' +
+          data.members.map(m => `<option value="${m.id}">${m.displayName} (${m.id})</option>`).join('');
+
+        loadHistory();
+      } catch (e) {
+        statusEl.value = `خطأ: ${e.message}`;
+      }
+    }
+
+    function pickMember() {
+      const id = document.getElementById('memberQuick').value;
+      if (!id) return;
+      const box = document.getElementById('dmTargets');
+      const parts = box.value.split(/[\s,،\n]+/).map(s => s.trim()).filter(Boolean);
+      if (!parts.includes(id)) {
+        parts.push(id);
+        box.value = parts.join('\n');
+      }
+    }
+
+    async function sendToChannel() {
+      const el = document.getElementById('channelStatus');
+      el.className = 'status';
+      try {
+        const res = await fetch('/api/send-channel', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({
+            channelId: document.getElementById('channelSelect').value,
+            content: document.getElementById('channelMsg').value,
+            embedTitle: document.getElementById('embedTitle').value.trim(),
+            embedColor: document.getElementById('embedColor').value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        el.textContent = '✅ تم إرسال الرسالة بنجاح.';
+        loadHistory();
+      } catch (e) {
+        el.className = 'status err';
+        el.textContent = `❌ ${e.message}`;
+      }
+    }
+
+    async function sendDm() {
+      const el = document.getElementById('dmStatus');
+      el.className = 'status';
+      try {
+        const res = await fetch('/api/send-dm', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify({
+            targets: document.getElementById('dmTargets').value,
+            content: document.getElementById('dmMsg').value,
+            asEmbed: document.getElementById('dmEmbed').checked,
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error);
+        el.textContent = `✅ تم الإرسال لـ ${data.sentCount} وفشل ${data.failedCount}.`;
+        loadHistory();
+      } catch (e) {
+        el.className = 'status err';
+        el.textContent = `❌ ${e.message}`;
+      }
+    }
+
+    async function loadHistory() {
+      const res = await fetch('/api/history', { headers: headers() });
+      const data = await res.json();
+      if (!data.ok) return;
+      const box = document.getElementById('history');
+      box.innerHTML = (data.items || []).map(item => {
+        const dest = item.mode === 'channel'
+          ? `روم #${item.channelName}`
+          : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
+        return `<div class="hist-item"><strong>${dest}</strong> — ${item.content}</div>`;
+      }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
+    }
+
+    loadOverview();
+  </script>
+</body>
+</html>
