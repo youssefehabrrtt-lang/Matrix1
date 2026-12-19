@@ -9,11 +9,13 @@ import { loadStore, saveStore } from '../services/store.js';
 export const data = new SlashCommandBuilder()
   .setName('ban-log')
   .setDescription('تحديد تشانل لوج البان التلقائي لشات AI')
+  .setNameLocalization('ar', 'لوج-البان')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
   .addChannelOption((opt) =>
     opt
       .setName('channel')
       .setDescription('تشانل لوج البان')
+      .setNameLocalization('ar', 'الروم')
       .addChannelTypes(ChannelType.GuildText)
       .setRequired(true)
   );
@@ -26,7 +28,9 @@ export async function execute(interaction) {
   if (!store.guildConfigs[interaction.guildId]) {
     store.guildConfigs[interaction.guildId] = {};
   }
+
   store.guildConfigs[interaction.guildId].banLogChannelId = channel.id;
+  store.guildConfigs[interaction.guildId].updatedAt = new Date().toISOString();
   saveStore(store);
 
   return interaction.reply({
