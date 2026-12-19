@@ -35,17 +35,17 @@ const ROLES_CONFIG = [
     members: [],
   },
   {
-    name: 'MC Designer',
+    name: 'MC │ Designer',
     color: 0xffffff,
     members: ['زياد', 'بودي'],
   },
   {
-    name: 'Upper Management',
+    name: 'Upper │ Management',
     color: 0x9b59b6,
     members: [],
   },
   {
-    name: 'MC Staff',
+    name: 'MC │ Staff',
     color: 0x000000,
     members: [],
   },
@@ -65,7 +65,7 @@ const ROLES_CONFIG = [
     members: [],
   },
   {
-    name: 'MC VIP',
+    name: 'MC │ VIP',
     color: 0xf1c40f,
     members: [],
   },
