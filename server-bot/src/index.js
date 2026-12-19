@@ -356,3 +356,215 @@ async function executeAiModeration(message, modAction) {
 
   if (isSoft && message.client.softWarnings?.issueSoftWarning) {
     const res = await message.client.softWarnings.issueSoftWarning({
+      client: message.client,
+      guild,
+      targetUser: targetMember.user,
+      moderator: message.author,
+      reason: `${modAction.reason} (عبر شات AI)`,
+    });
+
+    return {
+      ok: true,
+      summary: res.escalated
+        ? `تم تسجيل سوفت وورن وتصعيد <@${targetMember.id}> تلقائياً إلى تحذير رسمي.`
+        : `تم تسجيل سوفت وورن (${res.count}/${res.threshold}) لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`,
+    };
+  }
+
+  const store = loadStore();
+  if (!Array.isArray(store.warnings)) store.warnings = [];
+  store.warnings.push({
+    severity: isSoft ? 'soft' : 'normal',
+    targetId: targetMember.id,
+    targetTag: targetMember.user.tag,
+    moderatorId: message.author.id,
+    moderatorTag: message.author.tag,
+    reason: modAction.reason,
+    createdAt: new Date().toISOString(),
+  });
+  saveStore(store);
+
+  const targetLogChannelId = isSoft
+    ? cfg.softWarnLogChannelId || cfg.warnLogChannelId
+    : cfg.warnLogChannelId;
+
+  if (targetLogChannelId) {
+    const warnCh = guild.channels.cache.get(targetLogChannelId);
+    if (warnCh?.isTextBased()) {
+      await warnCh
+        .send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(isSoft ? 0xfee75c : 0xf59e0b)
+              .setTitle(isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI')
+              .setDescription(
+                [
+                  `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
+                  `**العضو:** <@${targetMember.id}> (${targetMember.user.tag})`,
+                  `**السبب:** ${modAction.reason}`,
+                  `**تم بواسطة:** <@${message.author.id}>`,
+                ].join('\n')
+              )
+              .setTimestamp(),
+          ],
+        })
+        .catch((err) => console.error('[WARN LOG SEND ERROR]:', err));
+    }
+  }
+
+  return {
+    ok: true,
+    summary: `تم تسجيل ${isSoft ? 'سوفت وورن' : 'تحذير'} لـ <@${targetMember.id}> — السبب: ${modAction.reason}.`,
+  };
+}
+
+function splitDiscordMessage(text, maxLen = 1950) {
+  if (text.length <= maxLen) return [text];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxLen, text.length);
+    if (end < text.length) {
+      const lastNewline = text.lastIndexOf('\n', end);
+      if (lastNewline > start + 400) {
+        end = lastNewline;
+      }
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+async function registerSlashCommands(botClient) {
+  if (!process.env.DISCORD_TOKEN) {
+    console.warn('DISCORD_TOKEN is missing; skipping slash command registration.');
+    return;
+  }
+
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());
+
+  if (process.env.GUILD_ID) {
+    await rest.put(
+      Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
+      { body }
+    );
+    console.log(
+      `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`
+    );
+  } else {
+    await rest.put(Routes.applicationCommands(botClient.user.id), { body });
+    console.log(`Registered ${body.length} global slash commands.`);
+  }
+}
+
+async function sendEphemeral(interaction, payload) {
+  const data = typeof payload === 'string' ? { content: payload } : { ...payload };
+  data.flags = MessageFlags.Ephemeral;
+
+  if (interaction.replied || interaction.deferred) {
+    return interaction.followUp(data);
+  }
+  return interaction.reply(data);
+}
+
+async function handleMusicButton(interaction) {
+  const action = interaction.customId.replace('music_', '');
+  const music = interaction.client.music;
+
+  if (action === 'pause') {
+    const res = music.togglePause(interaction.guildId);
+    const msg =
+      res === 'paused'
+        ? '⏸️ تم الإيقاف المؤقت.'
+        : res === 'resumed'
+          ? '▶️ تم الاستكمال.'
+          : '⚠️ لا يوجد تشغيل.';
+    return sendEphemeral(interaction, msg);
+  }
+
+  if (action === 'skip') {
+    return sendEphemeral(
+      interaction,
+      music.skip(interaction.guildId) ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل.'
+    );
+  }
+
+  if (action === 'loop') {
+    const res = music.toggleLoop(interaction.guildId);
+    const msg =
+      res === null
+        ? '⚠️ لا يوجد تشغيل.'
+        : res
+          ? '🔁 التكرار مفعّل.'
+          : '➡️ التكرار مغلق.';
+    return sendEphemeral(interaction, msg);
+  }
+
+  if (action === 'queue') {
+    const state = music.getQueue(interaction.guildId);
+    if (!state || !state.tracks?.length) {
+      return sendEphemeral(interaction, '📭 القائمة فارغة.');
+    }
+
+    const list = state.tracks
+      .slice(0, 10)
+      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `\${i}.`}** ${t.title}`)
+      .join('\n');
+
+    return sendEphemeral(interaction, {
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
+      ],
+    });
+  }
+
+  if (action === 'stop') {
+    return sendEphemeral(
+      interaction,
+      music.stop(interaction.guildId)
+        ? '⏹️ تم الإيقاف ومغادرة الروم.'
+        : '⚠️ غير متصل.'
+    );
+  }
+}
+
+async function handleVacationButton(interaction) {
+  if (!isUpperManagement(interaction.member)) {
+    return sendEphemeral(
+      interaction,
+      '❌ الموافقة أو الرفض على طلبات الإجازة مخصصة للإدارة العليا فقط.'
+    );
+  }
+
+  const [, action, id] = interaction.customId.split('_');
+  if (!id || (action !== 'approve' && action !== 'reject')) return;
+
+  const store = loadStore();
+  const record = store.vacations?.find((v) => String(v.id) === String(id));
+  if (!record) {
+    return sendEphemeral(interaction, 'الطلب غير موجود.');
+  }
+
+  record.status = action === 'approve' ? 'approved' : 'rejected';
+  record.reviewedBy = interaction.user.id;
+  record.reviewedTag = interaction.user.tag;
+  record.reviewedAt = new Date().toISOString();
+  saveStore(store);
+
+  const isApproved = record.status === 'approved';
+  const statusHeadline = isApproved
+    ? 'تمت الموافقة على طلب إجازتك ✅'
+    : 'تم رفض طلب إجازتك ❌';
+
+  const resultEmbed = new EmbedBuilder()
+    .setColor(isApproved ? 0x57f287 : 0xed4245)
+    .setTitle(`🏖️ طلب إجازة #${id}`)
+    .setDescription(
+      [
+        `## ${statusHeadline}`,
+        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
+        record.reason ? `**السبب:** ${record.reason}` : null
