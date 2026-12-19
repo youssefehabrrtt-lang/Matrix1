@@ -22,9 +22,18 @@ import {
   getTicketByChannelId,
   updateTicketRecord,
 } from '../services/store.js';
+import { sendPointsLog } from '../services/pointsLogger.js';
 
 const DEFAULT_BANNER_URL =
   'https://cdn.discordapp.com/attachments/1572375680455417999/1583531764377456792/Gemini_Generated_Image_995a0da61139a497.jpeg?ex=6b26ba61&is=6b2568e1&hm=7992f33fe480b0d2df700e0f93ff1aaa3a88b29929d504012128aef0733b4e62';
+
+const RATING_POINTS_MAP = {
+  5: 1,
+  4: 1,
+  3: 0.5,
+  2: 0.5,
+  1: 0,
+};
 
 const TICKET_TYPES = {
   suggestion: {
@@ -113,8 +122,24 @@ function getStaffRoleId() {
   return getEnvValue('TICKET_STAFF_ROLE_ID', 'ticket_staff_role_id');
 }
 
-function getLogChannelId() {
-  return getEnvValue('TICKET_LOG_CHANNEL_ID', 'ticket_log_channel_id');
+function getLogChannelId(guildId) {
+  const store = loadStore();
+  return (
+    store?.guildConfigs?.[guildId]?.ticketLogChannelId ||
+    getEnvValue('TICKET_LOG_CHANNEL_ID', 'ticket_log_channel_id')
+  );
+}
+
+function getPointsLogChannelId(guildId) {
+  const store = loadStore();
+  return (
+    store?.guildConfigs?.[guildId]?.pointsLogChannelId ||
+    getEnvValue('POINTS_LOG_CHANNEL_ID', 'points_log_channel_id')
+  );
+}
+
+function getPointsForRating(rating) {
+  return RATING_POINTS_MAP[Number(rating)] ?? 0;
 }
 
 function isStaff(member) {
@@ -199,6 +224,23 @@ function buildTicketControlRows(ticketRecord) {
   return [new ActionRowBuilder().addComponents(claimBtn, closeSaveBtn, deleteBtn)];
 }
 
+function buildRatingRows(guildId, ticketKey) {
+  const ratings = [1, 2, 3, 4, 5];
+  const buttons = ratings.map((score) =>
+    new ButtonBuilder()
+      .setCustomId(`ticket_rate_${score}_${guildId}_${ticketKey}`)
+      .setLabel(`${score} / 5`)
+      .setStyle(
+        score >= 4
+          ? ButtonStyle.Success
+          : score >= 2
+            ? ButtonStyle.Primary
+            : ButtonStyle.Danger
+      )
+  );
+  return [new ActionRowBuilder().addComponents(buttons)];
+}
+
 function formatTicketStatus(status) {
   if (status === 'open') return 'تم فتح التذكرة (مفتوحة) 🟢';
   if (status === 'closed') return 'مغلقة 🟡';
@@ -217,9 +259,10 @@ function buildAllTicketsReport(tickets) {
     const status = formatTicketStatus(t.status);
     const msgsCount = Array.isArray(t.messages) ? t.messages.length : 0;
     const created = t.createdAt ? new Date(t.createdAt).toLocaleString('ar-EG') : 'غير محدد';
+    const ratingText = t.rating ? ` | التقييم: ${t.rating}/5` : '';
 
     return [
-      `• **تيكت #${num}** | القسم: **${type}** | الحالة: ${status}`,
+      `• **تيكت #${num}** | القسم: **${type}** | الحالة: ${status}${ratingText}`,
       `  العضو: ${owner} | المستلم: ${claimed} | الرسائل: ${msgsCount} | الفتح: ${created}`,
     ].join('\n');
   });
@@ -236,10 +279,11 @@ function buildAllTicketsReport(tickets) {
       : '    (لا توجد رسائل مسجلة)';
 
     return [
-      `========================================`,
+      '========================================',
       `تيكت رقم: #${t.number ?? '?'} | النوع: ${t.typeLabel || t.type || 'تذكرة'} | الحالة: تم فتح التذكرة (${t.status || 'open'})`,
       `صاحب التذكرة: ${t.ownerTag || t.ownerId || 'غير معروف'}`,
       `المستلم: ${t.claimedTag || t.claimedBy || 'لم تُستلم'}`,
+      `التقييم: ${t.rating ? `${t.rating}/5` : 'لم يُقيّم'}`,
       `تاريخ الفتح: ${t.createdAt || 'غير محدد'}`,
       `الرسائل (${msgs.length}):`,
       msgDump,
@@ -297,6 +341,116 @@ async function buildTranscriptAttachment(channel, ticketRecord) {
   });
 }
 
+async function applyRatingPoints({
+  interaction,
+  guildId,
+  ticketRecord,
+  rating,
+  comment = '',
+}) {
+  const staffId = ticketRecord?.claimedBy;
+  const ticketId = ticketRecord?.number ?? ticketRecord?.channelId ?? interaction.channelId;
+  const pointsEarned = getPointsForRating(rating);
+
+  if (!staffId) {
+    return { awarded: false, points: 0, balance: null, reason: 'NO_STAFF' };
+  }
+
+  if (pointsEarned <= 0) {
+    return { awarded: false, points: 0, balance: null, reason: 'RATING_ONE' };
+  }
+
+  const pointsService = interaction.client.points;
+  const refId = `ticket_rating:${guildId}:${ticketId}`;
+
+  if (pointsService?.handleTicketRating) {
+    const res = await pointsService.handleTicketRating({
+      guildId,
+      ticketId: `${guildId}:${ticketId}`,
+      staffId,
+      rating,
+      points: pointsEarned,
+      comment,
+    });
+
+    if (res?.awarded) {
+      const pointsLogChannelId = getPointsLogChannelId(guildId);
+      await sendPointsLog({
+        client: interaction.client,
+        logChannelId: pointsLogChannelId,
+        userId: staffId,
+        earned: res.points ?? pointsEarned,
+        balance: res.balance ?? 0,
+        source: 'ticket_rating',
+        reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} من 5**${comment ? ` — ${comment}` : ''}`,
+        extraLines: [
+          `**رقم التيكيت:** \`#${ticketId}\``,
+          `**المقيّم:** <@${interaction.user.id}>`,
+        ],
+      }).catch(() => {});
+    }
+
+    return {
+      awarded: Boolean(res?.awarded),
+      points: res?.points ?? pointsEarned,
+      balance: res?.balance ?? null,
+      reason: res?.reason,
+    };
+  }
+
+  const store = loadStore();
+  if (!store.pointsUsers) store.pointsUsers = {};
+  if (!Array.isArray(store.pointTransactions)) store.pointTransactions = [];
+
+  const already = store.pointTransactions.some(
+    (t) => t.guild_id === guildId && t.reference_id === refId
+  );
+  if (already) {
+    return { awarded: false, points: 0, balance: null, reason: 'ALREADY_REWARDED' };
+  }
+
+  const key = `${guildId}:${staffId}`;
+  if (!store.pointsUsers[key]) {
+    store.pointsUsers[key] = {
+      guild_id: guildId,
+      user_id: staffId,
+      balance: 0,
+      voice_seconds_acc: 0,
+    };
+  }
+
+  const nextBalance = Number(((store.pointsUsers[key].balance || 0) + pointsEarned).toFixed(2));
+  store.pointsUsers[key].balance = nextBalance;
+  store.pointTransactions.push({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    guild_id: guildId,
+    user_id: staffId,
+    delta: pointsEarned,
+    source: 'ticket_rating',
+    reference_id: refId,
+    reason: `مخلص تيكيت #${ticketId} والتقييم ${rating} من 5`,
+    created_at: new Date().toISOString(),
+  });
+  saveStore(store);
+
+  const pointsLogChannelId = getPointsLogChannelId(guildId);
+  await sendPointsLog({
+    client: interaction.client,
+    logChannelId: pointsLogChannelId,
+    userId: staffId,
+    earned: pointsEarned,
+    balance: nextBalance,
+    source: 'ticket_rating',
+    reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} من 5**${comment ? ` — ${comment}` : ''}`,
+    extraLines: [
+      `**رقم التيكيت:** \`#${ticketId}\``,
+      `**المقيّم:** <@${interaction.user.id}>`,
+    ],
+  }).catch(() => {});
+
+  return { awarded: true, points: pointsEarned, balance: nextBalance };
+}
+
 export const data = new SlashCommandBuilder()
   .setName('ticket')
   .setDescription('إدارة نظام التذاكر')
@@ -314,9 +468,7 @@ export const data = new SlashCommandBuilder()
       )
   )
   .addSubcommand((sub) =>
-    sub
-      .setName('logs')
-      .setDescription('عرض جميع لوجات وسجلات التذاكر المحفوظة')
+    sub.setName('logs').setDescription('عرض جميع لوجات وسجلات التذاكر المحفوظة')
   )
   .addSubcommand((sub) =>
     sub
@@ -479,7 +631,7 @@ async function createTicketChannel(interaction, typeKey) {
     components: buildTicketControlRows(record),
   });
 
-  const logChannelId = getLogChannelId();
+  const logChannelId = getLogChannelId(interaction.guildId);
   if (logChannelId) {
     const logChannel = interaction.guild.channels.cache.get(logChannelId);
     if (logChannel?.isTextBased()) {
@@ -532,7 +684,7 @@ export async function handleComponent(interaction) {
       const ticketNumber = getNextTicketNumber();
       const channelName = `🎫ticket-${ticketNumber}`;
       const staffRoleId = getStaffRoleId();
-      const logChannelId = getLogChannelId();
+      const logChannelId = getLogChannelId(interaction.guildId);
 
       const permissionOverwrites = [
         {
@@ -687,6 +839,58 @@ export async function handleComponent(interaction) {
 
     if (!interaction.isButton()) return;
 
+    if (interaction.customId?.startsWith('ticket_rate_')) {
+      const match = interaction.customId.match(/^ticket_rate_([1-5])_(\d{15,22})_(.+)$/);
+      if (!match) return;
+
+      const rating = Number(match[1]);
+      const guildId = match[2];
+      const ticketKey = match[3];
+
+      const store = loadStore();
+      const tickets = Array.isArray(store.tickets) ? store.tickets : [];
+      const ticketRecord = tickets.find(
+        (t) =>
+          String(t.guildId) === String(guildId) &&
+          (String(t.number) === String(ticketKey) || String(t.channelId) === String(ticketKey))
+      );
+
+      if (!ticketRecord) {
+        return replyEphemeral(interaction, '⚠️ لم يتم العثور على بيانات هذه التذكرة.');
+      }
+
+      if (ticketRecord.rating) {
+        return replyEphemeral(
+          interaction,
+          `⚠️ تم تقييم هذه التذكرة مسبقاً (${ticketRecord.rating}/5).`
+        );
+      }
+
+      updateTicketRecord(ticketRecord.channelId, {
+        rating,
+        ratedBy: interaction.user.id,
+        ratedAt: new Date().toISOString(),
+      });
+
+      const reward = await applyRatingPoints({
+        interaction,
+        guildId,
+        ticketRecord,
+        rating,
+      });
+
+      await interaction.update({ components: [] }).catch(() => {});
+
+      const rewardText = reward.awarded
+        ? `وتم إضافة **+${reward.points}** نقطة شِفت للمسؤول <@${ticketRecord.claimedBy}>.`
+        : 'ولم تُضف نقاط إضافية لهذا التقييم.';
+
+      return replyEphemeral(
+        interaction,
+        `✅ شكراً لتقييمك (${rating} من 5)، ${rewardText}`
+      );
+    }
+
     const ticketRecord = getTicketByChannelId(interaction.channelId);
 
     if (interaction.customId === 'ticket_claim') {
@@ -747,7 +951,7 @@ export async function handleComponent(interaction) {
         closedAt: new Date().toISOString(),
       });
 
-      const logChannelId = getLogChannelId();
+      const logChannelId = getLogChannelId(interaction.guildId);
       if (logChannelId) {
         const logChannel = interaction.guild.channels.cache.get(logChannelId);
         if (logChannel?.isTextBased()) {
@@ -770,8 +974,49 @@ export async function handleComponent(interaction) {
         }
       }
 
+      if (ticketRecord?.ownerId && ticketRecord?.claimedBy) {
+        const ticketKey = ticketRecord.number ?? interaction.channelId;
+        const ratingEmbed = new EmbedBuilder()
+          .setColor(getPanelColor())
+          .setTitle(`⭐ تقييم التذكرة #${ticketKey}`)
+          .setDescription(
+            [
+              `تم إغلاق تذكرتك بواسطة <@${interaction.user.id}>.`,
+              `يرجى تقييم خدمة المسؤول <@${ticketRecord.claimedBy}> من 1 إلى 5:`,
+              '• **5 أو 4:** +1 نقطة شِفت',
+              '• **3 أو 2:** +0.5 نقطة شِفت',
+              '• **1:** بدون نقاط',
+            ].join('\n')
+          )
+          .setTimestamp();
+
+        const ownerUser = await interaction.client.users.fetch(ticketRecord.ownerId).catch(() => null);
+        const sentDm = ownerUser
+          ? await ownerUser
+              .send({
+                embeds: [ratingEmbed],
+                components: buildRatingRows(interaction.guildId, ticketKey),
+              })
+              .then(() => true)
+              .catch(() => false)
+          : false;
+
+        if (!sentDm && logChannelId) {
+          const logChannel = interaction.guild.channels.cache.get(logChannelId);
+          if (logChannel?.isTextBased()) {
+            await logChannel
+              .send({
+                content: `<@${ticketRecord.ownerId}>`,
+                embeds: [ratingEmbed],
+                components: buildRatingRows(interaction.guildId, ticketKey),
+              })
+              .catch(() => {});
+          }
+        }
+      }
+
       await interaction.editReply({
-        content: '✅ تم حفظ السجل وإغلاق التذكرة. سيتم حذف التشانل خلال 3 ثوانٍ.',
+        content: '✅ تم حفظ السجل وإغلاق التذكرة وإرسال طلب التقييم. سيتم حذف التشانل خلال 3 ثوانٍ.',
       });
 
       setTimeout(() => {
