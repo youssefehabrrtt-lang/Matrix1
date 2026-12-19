@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder, MessageFlags } from 'discord.js';
 import { CHANNEL_NAMES } from '../config/structure.js';
 
 export const data = new SlashCommandBuilder()
@@ -8,7 +8,9 @@ export const data = new SlashCommandBuilder()
     s
       .setName('play')
       .setDescription('تشغيل مقطع بالاسم أو الرابط')
-      .addStringOption((o) => o.setName('query').setDescription('اسم المقطع أو الرابط').setRequired(true))
+      .addStringOption((o) =>
+        o.setName('query').setDescription('اسم المقطع أو الرابط').setRequired(true)
+      )
   )
   .addSubcommand((s) => s.setName('skip').setDescription('تخطي المقطع الحالي'))
   .addSubcommand((s) => s.setName('pause').setDescription('إيقاف مؤقت أو استكمال'))
@@ -19,21 +21,40 @@ export const data = new SlashCommandBuilder()
     s
       .setName('volume')
       .setDescription('تعديل مستوى الصوت (0 - 200)')
-      .addIntegerOption((o) => o.setName('level').setDescription('نسبة الصوت').setRequired(true))
+      .addIntegerOption((o) =>
+        o
+          .setName('level')
+          .setDescription('نسبة الصوت')
+          .setMinValue(0)
+          .setMaxValue(200)
+          .setRequired(true)
+      )
   );
 
 export async function execute(interaction) {
   const sub = interaction.options.getSubcommand();
   const music = interaction.client.music;
 
+  if (!music) {
+    return interaction.reply({
+      content: '⚠️ خدمة الموسيقى غير مفعّلة حالياً.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   if (sub === 'play') {
-    const query = interaction.options.getString('query');
+    const query = interaction.options.getString('query', true);
     const voiceChannel =
       interaction.member?.voice?.channel ||
-      interaction.guild.channels.cache.find((c) => c.name === CHANNEL_NAMES.musicVoice);
+      interaction.guild?.channels.cache.find(
+        (c) => c.isVoiceBased() && c.name === CHANNEL_NAMES?.musicVoice
+      );
 
     if (!voiceChannel || !voiceChannel.isVoiceBased()) {
-      return interaction.reply({ content: '⚠️ ادخل غرفة الموسيقى أولًا.', ephemeral: true });
+      return interaction.reply({
+        content: '⚠️ ادخل غرفة الموسيقى أولًا.',
+        flags: MessageFlags.Ephemeral,
+      });
     }
 
     await interaction.deferReply();
@@ -45,10 +66,15 @@ export async function execute(interaction) {
         query,
         interaction.user.tag
       );
+
       if (position === 1) {
-        await interaction.editReply(`🎶 بدأ التشغيل في **${voiceChannel.name}**.`);
+        await interaction.editReply(
+          `🎶 بدأ التشغيل في **${voiceChannel.name}**: **${track?.title || query}**`
+        );
       } else {
-        await interaction.editReply(`➕ أضيف إلى القائمة (#${position}): **${track.title}**`);
+        await interaction.editReply(
+          `➕ أضيف إلى القائمة (#${position}): **${track?.title || query}**`
+        );
       }
     } catch (err) {
       await interaction.editReply(`❌ تعذر التشغيل: ${err.message}`);
@@ -57,43 +83,73 @@ export async function execute(interaction) {
   }
 
   if (sub === 'skip') {
-    return interaction.reply(music.skip(interaction.guildId) ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل حالي.');
+    return interaction.reply(
+      music.skip(interaction.guildId) ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل حالي.'
+    );
   }
 
   if (sub === 'pause') {
     const res = music.togglePause(interaction.guildId);
-    if (!res) return interaction.reply({ content: '⚠️ لا يوجد تشغيل حالي.', ephemeral: true });
+    if (!res) {
+      return interaction.reply({
+        content: '⚠️ لا يوجد تشغيل حالي.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
     return interaction.reply(res === 'paused' ? '⏸️ تم الإيقاف المؤقت.' : '▶️ تم الاستكمال.');
   }
 
   if (sub === 'loop') {
     const res = music.toggleLoop(interaction.guildId);
-    if (res === null) return interaction.reply({ content: '⚠️ لا يوجد تشغيل حالي.', ephemeral: true });
+    if (res === null) {
+      return interaction.reply({
+        content: '⚠️ لا يوجد تشغيل حالي.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
     return interaction.reply(res ? '🔁 تم تفعيل التكرار.' : '➡️ تم إلغاء التكرار.');
   }
 
   if (sub === 'volume') {
-    const level = interaction.options.getInteger('level');
+    const level = interaction.options.getInteger('level', true);
     const res = music.setVolume(interaction.guildId, level);
-    if (res === null) return interaction.reply({ content: '⚠️ لا يوجد تشغيل حالي.', ephemeral: true });
+    if (res === null) {
+      return interaction.reply({
+        content: '⚠️ لا يوجد تشغيل حالي.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
     return interaction.reply(`🔊 تم ضبط الصوت على **${res}%**.`);
   }
 
   if (sub === 'queue') {
     const state = music.getQueue(interaction.guildId);
-    if (!state || !state.tracks.length) {
-      return interaction.reply({ content: '📭 القائمة فارغة.', ephemeral: true });
+    if (!state || !Array.isArray(state.tracks) || !state.tracks.length) {
+      return interaction.reply({
+        content: '📭 القائمة فارغة.',
+        flags: MessageFlags.Ephemeral,
+      });
     }
+
     const list = state.tracks
       .slice(0, 10)
-      .map((t, i) => `**${i === 0 ? '▶️ الآن' : i + '.'}** ${t.title} (${t.duration || '-'})`)
+      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title} (${t.duration || '-'})`)
       .join('\n');
+
     return interaction.reply({
-      embeds: [new EmbedBuilder().setColor(0x5865f2).setDescription(`# 📜 قائمة الموسيقى\n${list}`)],
+      embeds: [
+        new EmbedBuilder()
+          .setColor(0x5865f2)
+          .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
+      ],
     });
   }
 
   if (sub === 'stop') {
-    return interaction.reply(music.stop(interaction.guildId) ? '⏹️ تم الإيقاف ومغادرة الروم.' : '⚠️ البوت غير متصل.');
+    return interaction.reply(
+      music.stop(interaction.guildId)
+        ? '⏹️ تم الإيقاف ومغادرة الروم.'
+        : '⚠️ البوت غير متصل.'
+    );
   }
 }
