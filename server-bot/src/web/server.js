@@ -41,6 +41,15 @@ export function startWebServer({ client } = {}) {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.static(publicDir));
 
+  function resolveGuild(req) {
+    const guildId =
+      req.query?.guildId ||
+      req.body?.guildId ||
+      process.env.GUILD_ID ||
+      client?.guilds?.cache?.first()?.id;
+    return guildId ? client?.guilds?.cache?.get(guildId) : null;
+  }
+
   app.get('/', (req, res) => {
     if (fs.existsSync(indexHtmlPath)) {
       return res.sendFile(indexHtmlPath);
@@ -53,9 +62,15 @@ export function startWebServer({ client } = {}) {
   <title>Matrix Dashboard</title>
   <style>
     body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px}
-    .card{max-width:760px;margin:auto;background:#1e293b;border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    .card{max-width:960px;margin:auto;background:#1e293b;border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
     input,textarea,select,button{width:100%;box-sizing:border-box;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff}
     button{background:#5865f2;border:none;font-weight:700;cursor:pointer}
+    button.danger{background:#dc2626}
+    .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+    .tabs button{width:auto;padding:8px 14px;background:#334155}
+    .tabs button.active{background:#5865f2}
+    .tab{display:none}
+    .tab.active{display:block}
     .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
   </style>
@@ -67,17 +82,83 @@ export function startWebServer({ client } = {}) {
     <input id="token" type="password" placeholder="951357@matrix" />
     <button onclick="saveToken()">حفظ التوكن وتحميل البيانات</button>
 
-    <hr style="border-color:#334155;margin:20px 0" />
-    <h3>إرسال رسالة لقناة</h3>
-    <select id="channelId"></select>
-    <textarea id="channelMsg" rows="3" placeholder="اكتب الرسالة..."></textarea>
-    <button onclick="sendChannel()">إرسال للقناة</button>
+    <div class="tabs">
+      <button class="active" onclick="switchTab('broadcast', this)">الرسائل والسجل</button>
+      <button onclick="switchTab('channels', this)">الرومات</button>
+      <button onclick="switchTab('roles', this)">الرولات</button>
+      <button onclick="switchTab('mod', this)">الإدارة واللوجات</button>
+    </div>
 
-    <hr style="border-color:#334155;margin:20px 0" />
-    <h3>إرسال رسالة خاصة (DM)</h3>
-    <input id="dmTargets" placeholder="User IDs مفصولة بفاصلة أو مسافة" />
-    <textarea id="dmMsg" rows="3" placeholder="اكتب الرسالة الخاصة..."></textarea>
-    <button onclick="sendDm()">إرسال DM</button>
+    <div id="tab-broadcast" class="tab active">
+      <h3>إرسال رسالة لقناة</h3>
+      <select id="channelId"></select>
+      <textarea id="channelMsg" rows="3" placeholder="اكتب الرسالة..."></textarea>
+      <button onclick="sendChannel()">إرسال للقناة</button>
+
+      <hr style="border-color:#334155;margin:20px 0" />
+      <h3>إرسال رسالة خاصة (DM)</h3>
+      <input id="dmTargets" placeholder="User IDs مفصولة بفاصلة أو مسافة" />
+      <textarea id="dmMsg" rows="3" placeholder="اكتب الرسالة الخاصة..."></textarea>
+      <button onclick="sendDm()">إرسال DM</button>
+    </div>
+
+    <div id="tab-channels" class="tab">
+      <h3>إنشاء روم جديد</h3>
+      <div class="row">
+        <input id="newChannelName" placeholder="اسم الروم" />
+        <select id="newChannelType">
+          <option value="0">نصي (Text)</option>
+          <option value="2">صوتي (Voice)</option>
+        </select>
+      </div>
+      <button onclick="createChannel()">إنشاء الروم</button>
+
+      <hr style="border-color:#334155;margin:20px 0" />
+      <h3>حذف روم</h3>
+      <select id="deleteChannelId"></select>
+      <button class="danger" onclick="deleteChannel()">حذف الروم المحدد</button>
+    </div>
+
+    <div id="tab-roles" class="tab">
+      <h3>إسناد / إزالة رول</h3>
+      <div class="row">
+        <select id="roleMemberId"></select>
+        <select id="roleId"></select>
+      </div>
+      <div class="row">
+        <button onclick="toggleRole('add')">إضافة الرول</button>
+        <button class="danger" onclick="toggleRole('remove')">إزالة الرول</button>
+      </div>
+    </div>
+
+    <div id="tab-mod" class="tab">
+      <h3>إجراء إداري على عضو</h3>
+      <div class="row">
+        <select id="modMemberId"></select>
+        <select id="modAction">
+          <option value="timeout">Timeout</option>
+          <option value="kick">Kick</option>
+          <option value="ban">Ban</option>
+        </select>
+      </div>
+      <div class="row">
+        <input id="modMinutes" type="number" value="10" placeholder="مدة التايم أوت بالدقائق" />
+        <input id="modReason" placeholder="السبب" />
+      </div>
+      <button class="danger" onclick="runMod()">تنفيذ الإجراء</button>
+
+      <hr style="border-color:#334155;margin:20px 0" />
+      <h3>قنوات اللوجات (store.json)</h3>
+      <div class="row">
+        <div><label>Points Log</label><select id="cfg_pointsLogChannelId"></select></div>
+        <div><label>Ban Log</label><select id="cfg_banLogChannelId"></select></div>
+        <div><label>Warn Log</label><select id="cfg_warnLogChannelId"></select></div>
+        <div><label>Soft Warn Log</label><select id="cfg_softWarnLogChannelId"></select></div>
+        <div><label>Mod Log</label><select id="cfg_modLogChannelId"></select></div>
+        <div><label>AI Channel</label><select id="cfg_aiChannelId"></select></div>
+      </div>
+      <button onclick="saveConfig()">حفظ إعدادات اللوجات</button>
+    </div>
 
     <h3>النتيجة / السجل</h3>
     <pre id="out">جاهز...</pre>
@@ -86,17 +167,45 @@ export function startWebServer({ client } = {}) {
     const out = (d) => (document.getElementById('out').textContent = JSON.stringify(d, null, 2));
     const tokenInput = document.getElementById('token');
     tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || '';
+    const logKeys = ['pointsLogChannelId','banLogChannelId','warnLogChannelId','softWarnLogChannelId','modLogChannelId','aiChannelId'];
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.tabs button').forEach(el => el.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      if (btn) btn.classList.add('active');
+    }
     function headers() {
       return { 'Content-Type': 'application/json', 'x-dashboard-token': tokenInput.value.trim() };
     }
     async function saveToken() {
       localStorage.setItem('DASHBOARD_TOKEN', tokenInput.value.trim());
-      const r = await fetch('/api/overview', { headers: headers() });
-      const data = await r.json();
-      out(data);
-      if (data.channels) {
+      const [ov, mg] = await Promise.all([
+        fetch('/api/overview', { headers: headers() }).then(r => r.json()),
+        fetch('/api/guild-management', { headers: headers() }).then(r => r.json()),
+      ]);
+      out({ overview: ov, management: mg });
+      if (ov.channels) {
         const sel = document.getElementById('channelId');
-        sel.innerHTML = data.channels.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
+        sel.innerHTML = ov.channels.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
+      }
+      if (ov.members) {
+        const opts = ov.members.map(m => '<option value="'+m.id+'">'+m.displayName+' ('+m.id+')</option>').join('');
+        document.getElementById('roleMemberId').innerHTML = opts;
+        document.getElementById('modMemberId').innerHTML = opts;
+      }
+      if (mg.roles) {
+        document.getElementById('roleId').innerHTML = mg.roles.map(r => '<option value="'+r.id+'">'+r.name+'</option>').join('');
+      }
+      if (mg.channels) {
+        const textCh = mg.channels.filter(c => c.type === 0);
+        document.getElementById('deleteChannelId').innerHTML = mg.channels.map(c => '<option value="'+c.id+'">'+c.name+' ('+c.id+')</option>').join('');
+        const logOpts = '<option value="">-- غير محدد --</option>' + textCh.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
+        for (const k of logKeys) {
+          const el = document.getElementById('cfg_' + k);
+          el.innerHTML = logOpts;
+          if (mg.config && mg.config[k]) el.value = mg.config[k];
+        }
       }
     }
     async function sendChannel() {
@@ -111,6 +220,46 @@ export function startWebServer({ client } = {}) {
         method: 'POST', headers: headers(),
         body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value })
       });
+      out(await r.json());
+    }
+    async function createChannel() {
+      const r = await fetch('/api/channels/create', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ name: document.getElementById('newChannelName').value, type: Number(document.getElementById('newChannelType').value) })
+      });
+      out(await r.json());
+      saveToken();
+    }
+    async function deleteChannel() {
+      const r = await fetch('/api/channels/' + document.getElementById('deleteChannelId').value, {
+        method: 'DELETE', headers: headers()
+      });
+      out(await r.json());
+      saveToken();
+    }
+    async function toggleRole(action) {
+      const r = await fetch('/api/roles/toggle', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action })
+      });
+      out(await r.json());
+    }
+    async function runMod() {
+      const r = await fetch('/api/moderation', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({
+          userId: document.getElementById('modMemberId').value,
+          action: document.getElementById('modAction').value,
+          minutes: Number(document.getElementById('modMinutes').value || 10),
+          reason: document.getElementById('modReason').value || 'Dashboard moderation'
+        })
+      });
+      out(await r.json());
+    }
+    async function saveConfig() {
+      const body = {};
+      for (const k of logKeys) body[k] = document.getElementById('cfg_' + k).value || null;
+      const r = await fetch('/api/guild-config', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
       out(await r.json());
     }
     if (tokenInput.value) saveToken();
@@ -132,8 +281,7 @@ export function startWebServer({ client } = {}) {
         return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
       }
 
-      const guildId = req.query.guildId || process.env.GUILD_ID || client.guilds.cache.first()?.id;
-      const guild = guildId ? client.guilds.cache.get(guildId) : null;
+      const guild = resolveGuild(req);
       if (!guild) {
         return res.status(404).json({ ok: false, error: 'Guild not found' });
       }
@@ -163,6 +311,192 @@ export function startWebServer({ client } = {}) {
         channels,
         members,
       });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/guild-management', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const roles = guild.roles.cache
+        .filter((r) => r.id !== guild.id)
+        .sort((a, b) => b.position - a.position)
+        .map((r) => ({ id: r.id, name: r.name, color: r.hexColor, managed: r.managed }));
+
+      const channels = guild.channels.cache.map((c) => ({
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        parentId: c.parentId || null,
+      }));
+
+      const store = loadStore() || {};
+      const config = store.guildConfigs?.[guild.id] || {};
+
+      return res.json({
+        ok: true,
+        guild: { id: guild.id, name: guild.name },
+        roles,
+        channels,
+        config,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/channels/create', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { name, type = ChannelType.GuildText, parentId } = req.body || {};
+      if (!String(name || '').trim()) {
+        return res.status(400).json({ ok: false, error: 'Channel name is required' });
+      }
+
+      const channel = await guild.channels.create({
+        name: String(name).trim(),
+        type: Number(type),
+        parent: parentId || undefined,
+      });
+
+      return res.json({ ok: true, channel: { id: channel.id, name: channel.name } });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.delete('/api/channels/:channelId', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const channel = await guild.channels.fetch(req.params.channelId).catch(() => null);
+      if (!channel) {
+        return res.status(404).json({ ok: false, error: 'Channel not found' });
+      }
+
+      await channel.delete('Dashboard delete action');
+      return res.json({ ok: true, deletedId: channel.id });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/roles/toggle', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { userId, roleId, action = 'add' } = req.body || {};
+      const member = await guild.members.fetch(String(userId || '')).catch(() => null);
+      const role = guild.roles.cache.get(String(roleId || ''));
+      if (!member || !role) {
+        return res.status(404).json({ ok: false, error: 'Member or role not found' });
+      }
+
+      if (action === 'remove') {
+        await member.roles.remove(role, 'Dashboard role remove');
+      } else {
+        await member.roles.add(role, 'Dashboard role add');
+      }
+
+      return res.json({ ok: true, userId: member.id, roleId: role.id, action });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/moderation', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { action, userId, reason = 'Dashboard moderation', minutes = 10 } = req.body || {};
+      if (!userId) {
+        return res.status(400).json({ ok: false, error: 'userId is required' });
+      }
+
+      if (action === 'ban') {
+        await guild.members.ban(String(userId), { reason });
+      } else if (action === 'kick') {
+        const member = await guild.members.fetch(String(userId));
+        await member.kick(reason);
+      } else if (action === 'timeout') {
+        const member = await guild.members.fetch(String(userId));
+        const ms = Math.max(1, Number(minutes) || 10) * 60 * 1000;
+        await member.timeout(ms, reason);
+      } else {
+        return res.status(400).json({ ok: false, error: 'Unsupported moderation action' });
+      }
+
+      return res.json({ ok: true, action, userId });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/guild-config', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const allowedKeys = [
+        'pointsLogChannelId',
+        'banLogChannelId',
+        'warnLogChannelId',
+        'softWarnLogChannelId',
+        'modLogChannelId',
+        'aiChannelId',
+      ];
+
+      const store = loadStore() || {};
+      store.guildConfigs ??= {};
+      const current = store.guildConfigs[guild.id] || {};
+      for (const key of allowedKeys) {
+        if (key in (req.body || {})) {
+          current[key] = req.body[key] || null;
+        }
+      }
+      current.updatedAt = new Date().toISOString();
+      store.guildConfigs[guild.id] = current;
+      saveStore(store);
+
+      return res.json({ ok: true, config: current });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
     }
