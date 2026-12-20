@@ -97,7 +97,10 @@ function getEnvValue(...keys) {
 }
 
 function getBannerUrl() {
-  return getEnvValue('TICKET_BANNER_URL', 'ticket_banner_url') || DEFAULT_BANNER_URL;
+  return (
+    getEnvValue('TICKET_BANNER_URL', 'ticket_banner_url', 'BANNER_URL') ||
+    DEFAULT_BANNER_URL
+  );
 }
 
 function getPanelColor() {
@@ -123,7 +126,7 @@ function getStaffRoleId() {
 }
 
 function getLogChannelId(guildId) {
-  const store = loadStore();
+  const store = loadStore() || {};
   return (
     store?.guildConfigs?.[guildId]?.ticketLogChannelId ||
     getEnvValue('TICKET_LOG_CHANNEL_ID', 'ticket_log_channel_id')
@@ -131,15 +134,26 @@ function getLogChannelId(guildId) {
 }
 
 function getPointsLogChannelId(guildId) {
-  const store = loadStore();
+  const store = loadStore() || {};
+  const cfg = store?.guildConfigs?.[guildId] || {};
   return (
-    store?.guildConfigs?.[guildId]?.pointsLogChannelId ||
+    cfg.pointsLogChannelId ||
+    cfg.modLogChannelId ||
     getEnvValue('POINTS_LOG_CHANNEL_ID', 'points_log_channel_id')
   );
 }
 
 function getPointsForRating(rating) {
   return RATING_POINTS_MAP[Number(rating)] ?? 0;
+}
+
+function resolveTicketStaffId(ticketRecord) {
+  return (
+    ticketRecord?.claimedBy ||
+    ticketRecord?.lastStaffId ||
+    ticketRecord?.assignedTo ||
+    null
+  );
 }
 
 function isStaff(member) {
@@ -255,7 +269,8 @@ function buildAllTicketsReport(tickets) {
     const num = t.number ?? '?';
     const type = t.typeLabel || t.type || 'تذكرة';
     const owner = t.ownerTag || (t.ownerId ? `<@${t.ownerId}>` : 'غير معروف');
-    const claimed = t.claimedTag || (t.claimedBy ? `<@${t.claimedBy}>` : 'لم تُستلم');
+    const staffId = resolveTicketStaffId(t);
+    const claimed = t.claimedTag || (staffId ? `<@${staffId}>` : 'لم تُستلم');
     const status = formatTicketStatus(t.status);
     const msgsCount = Array.isArray(t.messages) ? t.messages.length : 0;
     const created = t.createdAt ? new Date(t.createdAt).toLocaleString('ar-EG') : 'غير محدد';
@@ -269,6 +284,7 @@ function buildAllTicketsReport(tickets) {
 
   const textFileLines = ordered.map((t) => {
     const msgs = Array.isArray(t.messages) ? t.messages : [];
+    const staffId = resolveTicketStaffId(t);
     const msgDump = msgs.length
       ? msgs
           .map(
@@ -282,7 +298,7 @@ function buildAllTicketsReport(tickets) {
       '========================================',
       `تيكت رقم: #${t.number ?? '?'} | النوع: ${t.typeLabel || t.type || 'تذكرة'} | الحالة: تم فتح التذكرة (${t.status || 'open'})`,
       `صاحب التذكرة: ${t.ownerTag || t.ownerId || 'غير معروف'}`,
-      `المستلم: ${t.claimedTag || t.claimedBy || 'لم تُستلم'}`,
+      `المستلم: ${t.claimedTag || staffId || 'لم تُستلم'}`,
       `التقييم: ${t.rating ? `${t.rating}/5` : 'لم يُقيّم'}`,
       `تاريخ الفتح: ${t.createdAt || 'غير محدد'}`,
       `الرسائل (${msgs.length}):`,
@@ -325,11 +341,12 @@ async function buildTranscriptAttachment(channel, ticketRecord) {
     });
   }
 
+  const staffId = resolveTicketStaffId(ticketRecord);
   const header = [
     `سجل التذكرة رقم: #${ticketRecord?.number ?? 'غير معروف'}`,
     `القسم: ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
     `صاحب التذكرة: ${ticketRecord?.ownerTag ?? ticketRecord?.ownerId ?? 'غير معروف'}`,
-    `المستلم: ${ticketRecord?.claimedTag ?? (ticketRecord?.claimedBy ? `<@${ticketRecord.claimedBy}>` : 'لم يتم الاستلام')}`,
+    `المستلم: ${ticketRecord?.claimedTag ?? (staffId ? `<@${staffId}>` : 'لم يتم الاستلام')}`,
     `تاريخ الحفظ: ${new Date().toISOString()}`,
     '====================================================',
     '',
@@ -348,7 +365,7 @@ async function applyRatingPoints({
   rating,
   comment = '',
 }) {
-  const staffId = ticketRecord?.claimedBy;
+  const staffId = resolveTicketStaffId(ticketRecord);
   const ticketId = ticketRecord?.number ?? ticketRecord?.channelId ?? interaction.channelId;
   const pointsEarned = getPointsForRating(rating);
 
@@ -362,6 +379,7 @@ async function applyRatingPoints({
 
   const pointsService = interaction.client.points;
   const refId = `ticket_rating:${guildId}:${ticketId}`;
+  const pointsLogChannelId = getPointsLogChannelId(guildId);
 
   if (pointsService?.handleTicketRating) {
     const res = await pointsService.handleTicketRating({
@@ -374,11 +392,12 @@ async function applyRatingPoints({
     });
 
     if (res?.awarded) {
-      const pointsLogChannelId = getPointsLogChannelId(guildId);
       await sendPointsLog({
         client: interaction.client,
+        guild: interaction.guild,
         logChannelId: pointsLogChannelId,
         userId: staffId,
+        actorId: interaction.user.id,
         earned: res.points ?? pointsEarned,
         balance: res.balance ?? 0,
         source: 'ticket_rating',
@@ -398,7 +417,7 @@ async function applyRatingPoints({
     };
   }
 
-  const store = loadStore();
+  const store = loadStore() || {};
   if (!store.pointsUsers) store.pointsUsers = {};
   if (!Array.isArray(store.pointTransactions)) store.pointTransactions = [];
 
@@ -433,11 +452,12 @@ async function applyRatingPoints({
   });
   saveStore(store);
 
-  const pointsLogChannelId = getPointsLogChannelId(guildId);
   await sendPointsLog({
     client: interaction.client,
+    guild: interaction.guild,
     logChannelId: pointsLogChannelId,
     userId: staffId,
+    actorId: interaction.user.id,
     earned: pointsEarned,
     balance: nextBalance,
     source: 'ticket_rating',
@@ -498,7 +518,7 @@ export async function execute(interaction) {
     }
 
     if (subcommand === 'logs') {
-      const store = loadStore();
+      const store = loadStore() || {};
       const tickets = Array.isArray(store.tickets) ? store.tickets : [];
 
       if (!tickets.length) {
@@ -730,7 +750,7 @@ export async function handleComponent(interaction) {
         permissionOverwrites,
       });
 
-      const store = loadStore();
+      const store = loadStore() || {};
       if (!Array.isArray(store.vacations)) store.vacations = [];
       const vacId = String(ticketNumber);
       store.vacations.push({
@@ -847,7 +867,7 @@ export async function handleComponent(interaction) {
       const guildId = match[2];
       const ticketKey = match[3];
 
-      const store = loadStore();
+      const store = loadStore() || {};
       const tickets = Array.isArray(store.tickets) ? store.tickets : [];
       const ticketRecord = tickets.find(
         (t) =>
@@ -872,6 +892,7 @@ export async function handleComponent(interaction) {
         ratedAt: new Date().toISOString(),
       });
 
+      const staffIdForRating = resolveTicketStaffId(ticketRecord);
       const reward = await applyRatingPoints({
         interaction,
         guildId,
@@ -882,7 +903,7 @@ export async function handleComponent(interaction) {
       await interaction.update({ components: [] }).catch(() => {});
 
       const rewardText = reward.awarded
-        ? `وتم إضافة **+${reward.points}** نقطة شِفت للمسؤول <@${ticketRecord.claimedBy}>.`
+        ? `وتم إضافة **+${reward.points}** نقطة شِفت للمسؤول <@${staffIdForRating}>.`
         : 'ولم تُضف نقاط إضافية لهذا التقييم.';
 
       return replyEphemeral(
@@ -974,7 +995,12 @@ export async function handleComponent(interaction) {
         }
       }
 
-      if (ticketRecord?.ownerId && ticketRecord?.claimedBy) {
+      const staffIdForRating = resolveTicketStaffId(ticketRecord);
+      if (ticketRecord?.ownerId && staffIdForRating) {
+        if (!ticketRecord.claimedBy) {
+          updateTicketRecord(interaction.channelId, { claimedBy: staffIdForRating });
+        }
+
         const ticketKey = ticketRecord.number ?? interaction.channelId;
         const ratingEmbed = new EmbedBuilder()
           .setColor(getPanelColor())
@@ -982,7 +1008,7 @@ export async function handleComponent(interaction) {
           .setDescription(
             [
               `تم إغلاق تذكرتك بواسطة <@${interaction.user.id}>.`,
-              `يرجى تقييم خدمة المسؤول <@${ticketRecord.claimedBy}> من 1 إلى 5:`,
+              `يرجى تقييم خدمة المسؤول <@${staffIdForRating}> من 1 إلى 5:`,
               '• **5 أو 4:** +1 نقطة شِفت',
               '• **3 أو 2:** +0.5 نقطة شِفت',
               '• **1:** بدون نقاط',
@@ -990,7 +1016,9 @@ export async function handleComponent(interaction) {
           )
           .setTimestamp();
 
-        const ownerUser = await interaction.client.users.fetch(ticketRecord.ownerId).catch(() => null);
+        const ownerUser = await interaction.client.users
+          .fetch(ticketRecord.ownerId)
+          .catch(() => null);
         const sentDm = ownerUser
           ? await ownerUser
               .send({
@@ -1001,46 +1029,70 @@ export async function handleComponent(interaction) {
               .catch(() => false)
           : false;
 
-        if (!sentDm && logChannelId) {
-          const logChannel = interaction.guild.channels.cache.get(logChannelId);
-          if (logChannel?.isTextBased()) {
-            await logChannel
-              .send({
-                content: `<@${ticketRecord.ownerId}>`,
-                embeds: [ratingEmbed],
-                components: buildRatingRows(interaction.guildId, ticketKey),
-              })
-              .catch(() => {});
-          }
+        if (!sentDm && interaction.channel?.isTextBased()) {
+          await interaction.channel
+            .send({
+              content: `<@${ticketRecord.ownerId}>`,
+              embeds: [ratingEmbed],
+              components: buildRatingRows(interaction.guildId, ticketKey),
+            })
+            .catch(() => {});
         }
       }
 
       await interaction.editReply({
-        content: '✅ تم حفظ السجل وإغلاق التذكرة وإرسال طلب التقييم. سيتم حذف التشانل خلال 3 ثوانٍ.',
+        content: '✅ تم حفظ سجل التذكرة وإغلاقها.',
       });
-
-      setTimeout(() => {
-        interaction.channel?.delete().catch(() => {});
-      }, 3000);
       return;
     }
 
     if (interaction.customId === 'ticket_delete_channel') {
       if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
-        return replyEphemeral(interaction, '❌ لا تملك صلاحية قفل وحذف التشانل.');
+        return replyEphemeral(interaction, '❌ لا تملك صلاحية حذف هذه التذكرة.');
       }
+
+      await interaction.reply({
+        content: '🔒 سيتم حذف التشانل خلال ثوانٍ...',
+        flags: MessageFlags.Ephemeral,
+      });
 
       updateTicketRecord(interaction.channelId, {
         status: 'deleted',
-        closedBy: interaction.user.id,
-        closedAt: new Date().toISOString(),
+        deletedBy: interaction.user.id,
+        deletedAt: new Date().toISOString(),
       });
 
-      await replyEphemeral(interaction, '🔒 جاري قفل وحذف التشانل تماماً...');
-      await interaction.channel.delete().catch(() => {});
+      const logChannelId = getLogChannelId(interaction.guildId);
+      if (logChannelId) {
+        const logChannel = interaction.guild.channels.cache.get(logChannelId);
+        if (logChannel?.isTextBased()) {
+          await logChannel
+            .send({
+              embeds: [
+                new EmbedBuilder()
+                  .setColor(0xed4245)
+                  .setTitle(`🗑️ تم حذف التذكرة #${ticketRecord?.number ?? interaction.channel.name}`)
+                  .setDescription(
+                    [
+                      `**القسم:** ${ticketRecord?.typeLabel ?? 'تذكرة'}`,
+                      `**صاحب التذكرة:** ${ticketRecord?.ownerId ? `<@${ticketRecord.ownerId}>` : 'غير معروف'}`,
+                      `**حُذفت بواسطة:** <@${interaction.user.id}>`,
+                    ].join('\n')
+                  )
+                  .setTimestamp(),
+              ],
+            })
+            .catch(() => {});
+        }
+      }
+
+      await interaction.channel.delete('Ticket deleted via control panel').catch(() => {});
+      return;
     }
   } catch (err) {
     console.error('[TICKET COMPONENT ERROR]:', err);
-    return replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ التفاعل: ${err.message}`);
+    if (interaction.isRepliable()) {
+      await replyEphemeral(interaction, `❌ حدث خطأ: ${err.message}`).catch(() => {});
+    }
   }
 }
