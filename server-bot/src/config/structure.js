@@ -24,7 +24,7 @@ export const SERVER_STRUCTURE = [
   {
     name: '✦ ┃ الصوتيات',
     privateToStaff: false,
-    channels: [
+    voice: [
       { name: '🔊┃غرفة-1', type: 'voice' },
       { name: '🔊┃غرفة-2', type: 'voice' },
       { name: '⚡┃MATRIX', type: 'voice' },
@@ -99,6 +99,7 @@ export const CHANNEL_NAMES = {
   leave: '👋┃leave',
   ticketsLog: '🎫┃لوج-التذاكر',
   ticketsArchive: '🗂️┃سجل-التذاكر',
+  ticketsTranscript: '🗂️┃سجل-التذاكر',
   staffTickets: '📥┃تيكيتات-الإدارة',
   vacationsPanel: '📋┃طلبات-الإجازات',
   vacationsLog: '🏖️┃لوج-الإجازات',
