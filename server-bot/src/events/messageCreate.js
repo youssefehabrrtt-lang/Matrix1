@@ -1,5 +1,29 @@
 import { loadStore, saveStore } from '../services/store.js';
 
+function isStaffTicketMessage(message, ticket) {
+  if (message.author.id === ticket.userId || message.author.id === ticket.ownerId) {
+    return false;
+  }
+
+  const member = message.member;
+  if (!member) return true;
+
+  if (
+    member.permissions?.has?.('Administrator') ||
+    member.permissions?.has?.('ManageGuild') ||
+    member.permissions?.has?.('ManageChannels')
+  ) {
+    return true;
+  }
+
+  const roleNames = member.roles?.cache?.map((r) => r.name.toLowerCase()) || [];
+  return roleNames.some((n) =>
+    ['support', 'staff', 'mod', 'moderator', 'admin', 'سبورت', 'دعم', 'إدارة'].some((k) =>
+      n.includes(k)
+    )
+  );
+}
+
 export async function handleTicketMessage(message) {
   try {
     if (!message?.author || message.author.bot || !message.guild) return;
@@ -12,7 +36,7 @@ export async function handleTicketMessage(message) {
 
     if (!isTicketChannel) return;
 
-    const store = loadStore();
+    const store = loadStore() || {};
     if (!Array.isArray(store.tickets)) {
       store.tickets = [];
     }
@@ -47,6 +71,14 @@ export async function handleTicketMessage(message) {
     });
 
     ticket.lastMessageAt = nowIso;
+
+    if (isStaffTicketMessage(message, ticket)) {
+      ticket.lastStaffId = message.author.id;
+      ticket.assignedTo ??= message.author.id;
+      ticket.staffParticipants = [
+        ...new Set([...(ticket.staffParticipants || []), message.author.id]),
+      ];
+    }
 
     saveStore(store);
   } catch (err) {
