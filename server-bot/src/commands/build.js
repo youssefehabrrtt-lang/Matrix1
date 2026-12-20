@@ -111,6 +111,7 @@ export function getLogChannelId(store, guildId, type) {
     points: cfg.pointsLogChannelId || cfg.shiftLogChannelId || store?.pointsLogChannelId,
     shift: cfg.shiftLogChannelId || cfg.pointsLogChannelId,
     ticket: cfg.ticketLogChannelId || store?.ticketLogChannelId,
+    ticketTranscript: cfg.ticketTranscriptChannelId || store?.ticketTranscriptChannelId,
     mod: cfg.modLogChannelId || store?.modLogChannelId,
   };
   return map[type] || map.mod || null;
@@ -169,7 +170,8 @@ function matchChannelRole(channelName, detected) {
       n.includes('دعم')) &&
     !n.includes('log') &&
     !n.includes('لوج') &&
-    !n.includes('سجل')
+    !n.includes('سجل') &&
+    !n.includes('transcript')
   ) {
     detected.ticketChannelId = channelName;
     return 'ticket';
@@ -184,7 +186,20 @@ function matchChannelRole(channelName, detected) {
   }
 
   // اللوجات المتخصصة أولاً قبل اللوج العام
-  if (!detected.ticketLogChannelId && (n.includes('ticket-log') || n.includes('لوج-التذاكر') || n.includes('لوج-التيكيت') || (n.includes('تذاكر') && (n.includes('log') || n.includes('لوج') || n.includes('سجل'))))) {
+  if (
+    !detected.ticketTranscriptChannelId &&
+    (n.includes('transcript') || n.includes('سجل-التذاكر') || n.includes('سجل-التيكيت'))
+  ) {
+    detected.ticketTranscriptChannelId = channelName;
+    return 'ticketTranscript';
+  }
+  if (
+    !detected.ticketLogChannelId &&
+    (n.includes('ticket-log') ||
+      n.includes('لوج-التذاكر') ||
+      n.includes('لوج-التيكيت') ||
+      (n.includes('تذاكر') && (n.includes('log') || n.includes('لوج') || n.includes('سجل'))))
+  ) {
     detected.ticketLogChannelId = channelName;
     return 'ticketLog';
   }
@@ -251,7 +266,7 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
   const cleaned = String(query || '').trim();
   if (!cleaned) return null;
 
-  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/);
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
   if (idMatch) {
     return (
       guild.members.cache.get(idMatch[1]) ||
@@ -437,4 +452,186 @@ export async function execute(interaction) {
     roleIds[roleCfg.name] = role.id;
     if (created) {
       createdRoles++;
-      if (!
+      if (!snapshot.roleIds.includes(role.id)) snapshot.roleIds.push(role.id);
+    }
+
+    for (const memberQuery of roleCfg.members || []) {
+      const member = await findGuildMemberByQuery(guild, memberQuery, fetchedCacheRef);
+      if (!member) {
+        missingMembers.push(`${roleCfg.name}: ${memberQuery}`);
+        continue;
+      }
+      if (!member.roles.cache.has(role.id)) {
+        await member.roles.add(role.id, 'إسناد تلقائي عبر /build run').catch(() => {});
+        assignedCount++;
+      }
+    }
+  }
+
+  // 3. حفظ أرقام الرومات واللوجات والرولات والـ snapshot في store.js
+  store.guildConfigs = store.guildConfigs || {};
+  const prevCfg = store.guildConfigs[guild.id] || {};
+  const resolvedTicketLogId = channelsByRole.ticketLog?.id || prevCfg.ticketLogChannelId || null;
+  const resolvedTicketTranscriptId =
+    channelsByRole.ticketTranscript?.id || prevCfg.ticketTranscriptChannelId || null;
+
+  store.guildConfigs[guild.id] = {
+    ...prevCfg,
+    rulesChannelId: channelsByRole.rules?.id || prevCfg.rulesChannelId || null,
+    vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
+    ticketChannelId: channelsByRole.ticket?.id || prevCfg.ticketChannelId || null,
+    ticketLogChannelId: resolvedTicketLogId,
+    ticketTranscriptChannelId: resolvedTicketTranscriptId,
+    shiftChannelId: channelsByRole.shift?.id || prevCfg.shiftChannelId || null,
+    shiftLogChannelId:
+      channelsByRole.pointsLog?.id || prevCfg.shiftLogChannelId || null,
+    aiChannelId: channelsByRole.ai?.id || prevCfg.aiChannelId || null,
+    pointsLogChannelId: channelsByRole.pointsLog?.id || prevCfg.pointsLogChannelId || null,
+    banLogChannelId: channelsByRole.banLog?.id || prevCfg.banLogChannelId || null,
+    warnLogChannelId: channelsByRole.warnLog?.id || prevCfg.warnLogChannelId || null,
+    softWarnLogChannelId:
+      channelsByRole.softWarnLog?.id || prevCfg.softWarnLogChannelId || null,
+    modLogChannelId: channelsByRole.modLog?.id || prevCfg.modLogChannelId || null,
+    roleIds,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (channelsByRole.ai?.id) {
+    store.aiChannelId = channelsByRole.ai.id;
+  }
+
+  store.buildSnapshots[guild.id] = snapshot;
+  saveStore(store);
+
+  // 4. نشر القواعد واللوحات تلقائياً
+  if (channelsByRole.rules) await publishRules(channelsByRole.rules);
+  if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
+  if (channelsByRole.ticket) await publishTicketPanel(channelsByRole.ticket);
+  if (channelsByRole.shift) {
+    await publishShiftPanel(channelsByRole.shift, {
+      guildId: guild.id,
+      logChannelId: channelsByRole.pointsLog?.id || null,
+    });
+  }
+  if (resolvedTicketLogId && typeof ticketCmd.publishTicketControlPanel === 'function') {
+    await ticketCmd.publishTicketControlPanel(guild, resolvedTicketLogId).catch((err) => {
+      console.error('[BUILD TICKET CONTROL PANEL ERROR]:', err);
+    });
+  }
+
+  const summaryLines = [
+    '# تم بناء السيرفر والرولات',
+    `## قنوات جديدة: ${createdChannels} | رولات جديدة: ${createdRoles} | إسناد: ${assignedCount}`,
+    channelsByRole.rules ? `• القواعد: <#${channelsByRole.rules.id}>` : null,
+    channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
+    channelsByRole.ticket ? `• فتح التذكرة: <#${channelsByRole.ticket.id}>` : null,
+    resolvedTicketLogId ? `• لوج التذاكر: <#${resolvedTicketLogId}>` : null,
+    resolvedTicketTranscriptId ? `• سجل التذاكر: <#${resolvedTicketTranscriptId}>` : null,
+    channelsByRole.shift ? `• لوحة الشِفت: <#${channelsByRole.shift.id}>` : null,
+    channelsByRole.ai ? `• الذكاء الاصطناعي: <#${channelsByRole.ai.id}>` : null,
+    channelsByRole.pointsLog ? `• لوج النقاط والشِفتات: <#${channelsByRole.pointsLog.id}>` : null,
+    channelsByRole.banLog ? `• لوج البان: <#${channelsByRole.banLog.id}>` : null,
+    channelsByRole.warnLog ? `• لوج التحذيرات: <#${channelsByRole.warnLog.id}>` : null,
+    channelsByRole.softWarnLog
+      ? `• لوج السوفت وورن: <#${channelsByRole.softWarnLog.id}>`
+      : null,
+    missingMembers.length
+      ? `• أعضاء لم يُعثر عليهم (استبدلهم بـ User ID): ${missingMembers.join('، ')}`
+      : null,
+    '• لحذف كل ما أضافه هذا الأمر: `/build unbuild confirm:UNBUILD`',
+  ].filter(Boolean);
+
+  const embed = new EmbedBuilder()
+    .setColor(0x2ecc71)
+    .setDescription(summaryLines.join('\n'));
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+  await interaction.editReply({ embeds: [embed] });
+}
+
+async function handleBuildUnbuild(interaction, guild) {
+  const confirm = interaction.options.getString('confirm', true).trim();
+  if (confirm !== 'UNBUILD') {
+    return interaction.reply({
+      content: '⚠️ تم الإلغاء. اكتب `UNBUILD` في خيار `confirm` للتأكيد.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const store = loadStore() || {};
+  const snapshot = store.buildSnapshots?.[guild.id];
+  if (!snapshot) {
+    return interaction.editReply({
+      content: 'ℹ️ لا يوجد سجل عناصر محفوظة من `/build run` لهذا السيرفر.',
+    });
+  }
+
+  let deletedChannels = 0;
+  let deletedCategories = 0;
+  let deletedRoles = 0;
+  let failedCount = 0;
+
+  for (const chId of [...(snapshot.channelIds || [])].reverse()) {
+    const ch = await guild.channels.fetch(chId).catch(() => null);
+    if (!ch) continue;
+    try {
+      await ch.delete('تراجع عبر /build unbuild');
+      deletedChannels++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  for (const catId of [...(snapshot.categoryIds || [])].reverse()) {
+    const cat = await guild.channels.fetch(catId).catch(() => null);
+    if (!cat) continue;
+    try {
+      await cat.delete('تراجع عبر /build unbuild');
+      deletedCategories++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  for (const roleId of [...(snapshot.roleIds || [])].reverse()) {
+    const role = await guild.roles.fetch(roleId).catch(() => null);
+    if (!role) continue;
+    if (!role.editable || role.managed) {
+      failedCount++;
+      continue;
+    }
+    try {
+      await role.delete('تراجع عبر /build unbuild');
+      deletedRoles++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  delete store.buildSnapshots[guild.id];
+  if (store.guildConfigs?.[guild.id]) {
+    store.guildConfigs[guild.id] = {
+      ...store.guildConfigs[guild.id],
+      roleIds: {},
+      unbuiltAt: new Date().toISOString(),
+    };
+  }
+  saveStore(store);
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe67e22)
+    .setDescription(
+      [
+        '# 🧹 تم تنفيذ /build unbuild',
+        `## رومات محذوفة: ${deletedChannels} | كاتيجوريز: ${deletedCategories} | رولات: ${deletedRoles}`,
+        failedCount ? `• عناصر تعذّر حذفها أو غير قابلة للإدارة: ${failedCount}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+  await interaction.editReply({ embeds: [embed] });
+}
