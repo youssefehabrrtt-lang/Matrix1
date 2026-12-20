@@ -103,6 +103,17 @@ function getBannerUrl() {
   );
 }
 
+function getRatingBannerUrl() {
+  return (
+    getEnvValue(
+      'TICKET_RATING_BANNER_URL',
+      'ticket_rating_banner_url',
+      'BANNER_URL',
+      'TICKET_BANNER_URL'
+    ) || DEFAULT_BANNER_URL
+  );
+}
+
 function getPanelColor() {
   const raw = getEnvValue('TICKET_PANEL_COLOR', 'ticket_panel_color');
   if (!raw) return 0x5865f2;
@@ -146,7 +157,7 @@ function getTranscriptChannelId(guildId) {
 function buildTicketTranscriptUrl(ticketRecord, transcriptId) {
   const baseUrl = (
     getEnvValue('WEB_BASE_URL', 'PUBLIC_WEB_URL', 'APP_URL') || ''
-  ).replace(/\/+$/, '');
+  ).replace(/\/+\$/, '');
   if (!baseUrl) return null;
   const key = encodeURIComponent(
     String(transcriptId || ticketRecord?.number || ticketRecord?.channelId || '')
@@ -260,11 +271,12 @@ function buildTicketControlRows(ticketRecord) {
 }
 
 function buildRatingRows(guildId, ticketKey) {
-  const ratings = [1, 2, 3, 4, 5];
+  const ratings = [5, 4, 3, 2, 1];
   const buttons = ratings.map((score) =>
     new ButtonBuilder()
       .setCustomId(`ticket_rate_${score}_${guildId}_${ticketKey}`)
-      .setLabel(`${score} / 5`)
+      .setLabel(`${score}`)
+      .setEmoji('⭐')
       .setStyle(
         score >= 4
           ? ButtonStyle.Success
@@ -295,7 +307,7 @@ function buildAllTicketsReport(tickets) {
     const status = formatTicketStatus(t.status);
     const msgsCount = Array.isArray(t.messages) ? t.messages.length : 0;
     const created = t.createdAt ? new Date(t.createdAt).toLocaleString('ar-EG') : 'غير محدد';
-    const ratingText = t.rating ? ` | التقييم: ${t.rating}/5` : '';
+    const ratingText = t.rating ? ` | التقييم: ${t.rating}⭐` : '';
 
     return [
       `• **تيكت #${num}** | القسم: **${type}** | الحالة: ${status}${ratingText}`,
@@ -422,7 +434,7 @@ async function applyRatingPoints({
         earned: res.points ?? pointsEarned,
         balance: res.balance ?? 0,
         source: 'ticket_rating',
-        reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} من 5**${comment ? ` — \${comment}` : ''}`,
+        reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} ⭐**${comment ? ` — \${comment}` : ''}`,
         extraLines: [
           `**رقم التيكيت:** \`#\${ticketId}\``,
           `**المقيّم:** <@${interaction.user.id}>`,
@@ -468,7 +480,7 @@ async function applyRatingPoints({
     delta: pointsEarned,
     source: 'ticket_rating',
     reference_id: refId,
-    reason: `مخلص تيكيت #${ticketId} والتقييم ${rating} من 5`,
+    reason: `مخلص تيكيت #${ticketId} والتقييم ${rating} ⭐`,
     created_at: new Date().toISOString(),
   });
   saveStore(store);
@@ -482,7 +494,7 @@ async function applyRatingPoints({
     earned: pointsEarned,
     balance: nextBalance,
     source: 'ticket_rating',
-    reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} من 5**${comment ? ` — ${comment}` : ''}`,
+    reason: `مخلص تيكيت \`#${ticketId}\` والتقييم **${rating} ⭐**${comment ? ` — ${comment}` : ''}`,
     extraLines: [
       `**رقم التيكيت:** \`#${ticketId}\``,
       `**المقيّم:** <@${interaction.user.id}>`,
@@ -778,107 +790,3 @@ export async function handleComponent(interaction) {
         id: vacId,
         ticketNumber,
         channelId: ticketChannel.id,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        reason,
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      });
-      saveStore(store);
-
-      createTicketRecord({
-        number: ticketNumber,
-        channelId: ticketChannel.id,
-        guildId: interaction.guildId,
-        ownerId: interaction.user.id,
-        ownerTag: interaction.user.tag,
-        type: 'vacation',
-        typeLabel: 'إجازة',
-        claimedBy: null,
-        claimedTag: null,
-        status: 'open',
-        logNote: 'تم فتح التذكرة (طلب إجازة)',
-        messages: [
-          {
-            authorId: interaction.user.id,
-            authorTag: interaction.user.tag,
-            content: `سبب طلب الإجازة: ${reason}`,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-        createdAt: new Date().toISOString(),
-      });
-
-      const avatarUrl = interaction.user.displayAvatarURL({ extension: 'png', size: 256 });
-
-      const vacEmbed = new EmbedBuilder()
-        .setColor(getPanelColor())
-        .setAuthor({
-          name: `🏖️ طلب إجازة رسمي — تيكت #${ticketNumber}`,
-          iconURL: avatarUrl,
-        })
-        .setDescription(
-          [
-            `حضرة العضو <@${interaction.user.id}>، تم قيد طلب إجازتكم رسمياً لدى الإدارة العليا.`,
-            '**يرجى التكرم بالانتظار لحين صدور قرار الموافقة أو الرفض من قِبل الإدارة العليا.**',
-            '',
-            `**مقدم الطلب:** <@${interaction.user.id}>`,
-            `**السبب:** ${reason}`,
-            `**الحالة:** قيد نظر الإدارة العليا ⏳`,
-          ].join('\n')
-        )
-        .setThumbnail(avatarUrl)
-        .setImage(getBannerUrl())
-        .setTimestamp();
-
-      const upperMgmtRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`vac_approve_${vacId}`)
-          .setLabel('موافقة الإدارة العليا')
-          .setEmoji('✅')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`vac_reject_${vacId}`)
-          .setLabel('رفض الإدارة العليا')
-          .setEmoji('❌')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      await ticketChannel.send({
-        embeds: [vacEmbed],
-        components: [upperMgmtRow, ...buildTicketControlRows({ claimedBy: null })],
-      });
-
-      if (logChannelId) {
-        const logChannel = interaction.guild.channels.cache.get(logChannelId);
-        if (logChannel?.isTextBased()) {
-          await logChannel
-            .send({
-              embeds: [
-                new EmbedBuilder()
-                  .setColor(getPanelColor())
-                  .setTitle(`🏖️ تم فتح تيكت إجازة #${ticketNumber}`)
-                  .setDescription(
-                    [
-                      `**مقدم الطلب:** <@${interaction.user.id}>`,
-                      `**السبب:** ${reason}`,
-                      `**الحالة:** بانتظار الإدارة العليا`,
-                    ].join('\n')
-                  )
-                  .setTimestamp(),
-              ],
-            })
-            .catch(() => {});
-        }
-      }
-
-      return replyEphemeral(
-        interaction,
-        `✅ تم قيد طلب إجازتكم (${ticketChannel})، يرجى التكرم بالانتظار لحين موافقة أو رفض الإدارة العليا.`
-      );
-    }
-
-    if (!interaction.isButton()) return;
-
-    if (interaction.customId?.startsWith('ticket_rate_')) {
-      const match = interaction.customId.
