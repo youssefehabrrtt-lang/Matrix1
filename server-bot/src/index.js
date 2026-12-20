@@ -24,6 +24,7 @@ import { registerAuditLogs } from './events/auditLogs.js';
 import * as buildCmd from './commands/build.js';
 import * as shiftCmd from './commands/shift.js';
 import * as vacationCmd from './commands/vacation.js';
+import * as vacationLogsCmd from './commands/vacation-logs.js';
 import * as ticketCmd from './commands/ticket.js';
 import * as musicCmd from './commands/music.js';
 import * as aiCmd from './commands/ai.js';
@@ -33,6 +34,7 @@ import * as warnLogCmd from './commands/warn-log.js';
 import * as softWarnLogCmd from './commands/soft-warn-log.js';
 import * as softWarnCmd from './commands/softwarn.js';
 import * as pointsCmd from './commands/points.js';
+import * as voiceLogCmd from './commands/voice-log.js';
 import { getAiConfig, canUseAiModeration } from './commands/ai.js';
 
 process.on('unhandledRejection', (err) => {
@@ -66,7 +68,10 @@ function getGuildConfig(guildId) {
       aiCfg.softWarnLogChannelId ||
       process.env.SOFT_WARN_LOG_CHANNEL_ID ||
       null,
+    voiceLogChannelId:
+      cfg.voiceLogChannelId || process.env.VOICE_LOG_CHANNEL_ID || null,
     modLogChannelId: cfg.modLogChannelId || process.env.MOD_LOG_CHANNEL_ID || null,
+    rulesText: cfg.rulesText || null,
   };
 }
 
@@ -185,11 +190,14 @@ client.voiceTracker.onPointsAwarded = async ({
   reason,
 }) => {
   if (!guildId) return;
+  const guild = client.guilds.cache.get(guildId) || null;
   const { pointsLogChannelId } = getGuildConfig(guildId);
   await sendPointsLog({
     client,
+    guild,
     logChannelId: pointsLogChannelId,
     userId,
+    actorId: null,
     earned,
     balance,
     source,
@@ -201,6 +209,7 @@ for (const cmd of [
   buildCmd,
   shiftCmd,
   vacationCmd,
+  vacationLogsCmd,
   ticketCmd,
   musicCmd,
   aiCmd,
@@ -210,6 +219,7 @@ for (const cmd of [
   softWarnLogCmd,
   softWarnCmd,
   pointsCmd,
+  voiceLogCmd,
 ]) {
   if (cmd?.data?.name && typeof cmd.execute === 'function') {
     client.commands.set(cmd.data.name, cmd);
@@ -242,7 +252,7 @@ function isUpperManagement(member) {
 async function resolveGuildMember(guild, rawTarget) {
   if (!guild || !rawTarget) return null;
   const cleaned = String(rawTarget).trim();
-  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/);
   if (idMatch) {
     return (
       guild.members.cache.get(idMatch[1]) ||
@@ -270,6 +280,39 @@ async function resolveGuildMember(guild, rawTarget) {
         m.user.tag.toLowerCase() === normalized
     ) || null
   );
+}
+
+async function sendRulesDmOnViolation(guild, targetUser, reason, aiSummary) {
+  const cfg = getGuildConfig(guild.id);
+  const rulesText =
+    cfg.rulesText ||
+    '1. احترام جميع الأعضاء وعدم الشتم أو الإساءة.\n2. الالتزام بتوجيهات الإدارة.\n3. عدم نشر محتوى مخالف أو مزعج.';
+
+  const embed = new EmbedBuilder()
+    .setColor(0xed4245)
+    .setDescription(
+      [
+        '# ⛔ إشعار مخالفة وقوانين السيرفر',
+        '',
+        `## السبب: ${reason || 'مخالفة قواعد السيرفر'}`,
+        `• **السيرفر:** ${guild.name}`,
+        aiSummary ? `• **مراجعة البوت:** ${aiSummary}` : null,
+        '',
+        '## 📜 القوانين',
+        rulesText,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    .setTimestamp();
+
+  const bannerUrl = process.env.RULES_BANNER_URL || process.env.BANNER_URL;
+  if (bannerUrl) embed.setImage(bannerUrl);
+
+  return targetUser
+    .send({ embeds: [embed] })
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function executeAiModeration(message, modAction) {
@@ -349,6 +392,65 @@ async function executeAiModeration(message, modAction) {
     return {
       ok: true,
       summary: `تم عمل بان لـ <@${targetMember.id}> بنجاح — السبب: ${modAction.reason}.`,
+    };
+  }
+
+  if (modAction.type === 'timeout') {
+    const durationMs = Number(modAction.durationMs || 10 * 60 * 1000);
+    if (!targetMember.moderatable) {
+      return {
+        ok: false,
+        summary: `لا أملك صلاحية كافية لإعطاء تايم أوت لـ <@${targetMember.id}>.`,
+      };
+    }
+
+    await targetMember.timeout(
+      durationMs,
+      `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`
+    );
+
+    const dmSent = await sendRulesDmOnViolation(
+      guild,
+      targetMember.user,
+      modAction.reason,
+      modAction.reviewSummary || 'تم تأكيد المخالفة بعد مراجعة البوت.'
+    );
+
+    const refId = `timeout_ai:${guild.id}:${targetMember.id}:${message.id}`;
+    const reward = await storeAdapter.transaction(async (tx) => {
+      const already = await tx.hasTransaction(guild.id, refId);
+      if (already) return { awarded: false, balance: 0 };
+      await tx.incrementBalance(guild.id, message.author.id, 1);
+      await tx.insertTransaction({
+        guildId: guild.id,
+        userId: message.author.id,
+        delta: 1,
+        source: 'ai_reviewed_timeout',
+        referenceId: refId,
+        reason: `تايم أوت مراجع للعضو <@${targetMember.id}> — ${modAction.reason}`,
+      });
+      const row = await tx.getOrCreateUserPoints(guild.id, message.author.id);
+      return { awarded: true, balance: row.balance };
+    });
+
+    if (reward.awarded) {
+      await sendPointsLog({
+        client: message.client,
+        guild,
+        logChannelId: cfg.pointsLogChannelId,
+        userId: message.author.id,
+        actorId: message.author.id,
+        earned: 1,
+        balance: reward.balance,
+        source: 'ai_reviewed_timeout',
+        reason: `تايم أوت مراجع للعضو <@${targetMember.id}> — ${modAction.reason}`,
+        extraLines: [`**إشعار القوانين في الخاص:** ${dmSent ? 'تم' : 'مقفول'}`],
+      }).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      summary: `تم إعطاء تايم أوت لـ <@${targetMember.id}>${reward.awarded ? ' وإضافة +1 نقطة للإداري بعد مراجعة البوت' : ''}.`,
     };
   }
 
@@ -487,271 +589,4 @@ async function handleMusicButton(interaction) {
   if (action === 'skip') {
     return sendEphemeral(
       interaction,
-      music.skip(interaction.guildId) ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل.'
-    );
-  }
-
-  if (action === 'loop') {
-    const res = music.toggleLoop(interaction.guildId);
-    const msg =
-      res === null
-        ? '⚠️ لا يوجد تشغيل.'
-        : res
-          ? '🔁 التكرار مفعّل.'
-          : '➡️ التكرار مغلق.';
-    return sendEphemeral(interaction, msg);
-  }
-
-  if (action === 'queue') {
-    const state = music.getQueue(interaction.guildId);
-    if (!state || !state.tracks?.length) {
-      return sendEphemeral(interaction, '📭 القائمة فارغة.');
-    }
-
-    const list = state.tracks
-      .slice(0, 10)
-      .map((t, i) => `**${i === 0 ? '▶️ الآن' : `${i}.`}** ${t.title}`)
-      .join('\n');
-
-    return sendEphemeral(interaction, {
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
-      ],
-    });
-  }
-
-  if (action === 'stop') {
-    return sendEphemeral(
-      interaction,
-      music.stop(interaction.guildId)
-        ? '⏹️ تم الإيقاف ومغادرة الروم.'
-        : '⚠️ غير متصل.'
-    );
-  }
-}
-
-async function handleVacationButton(interaction) {
-  if (!isUpperManagement(interaction.member)) {
-    return sendEphemeral(
-      interaction,
-      '❌ الموافقة أو الرفض على طلبات الإجازة مخصصة للإدارة العليا فقط.'
-    );
-  }
-
-  const [, action, id] = interaction.customId.split('_');
-  if (!id || (action !== 'approve' && action !== 'reject')) return;
-
-  const store = loadStore();
-  const record = store.vacations?.find((v) => String(v.id) === String(id));
-  if (!record) {
-    return sendEphemeral(interaction, 'الطلب غير موجود.');
-  }
-
-  record.status = action === 'approve' ? 'approved' : 'rejected';
-  record.reviewedBy = interaction.user.id;
-  record.reviewedTag = interaction.user.tag;
-  record.reviewedAt = new Date().toISOString();
-  saveStore(store);
-
-  const isApproved = record.status === 'approved';
-  const statusHeadline = isApproved
-    ? 'تمت الموافقة على طلب إجازتك ✅'
-    : 'تم رفض طلب إجازتك ❌';
-
-  const resultEmbed = new EmbedBuilder()
-    .setColor(isApproved ? 0x57f287 : 0xed4245)
-    .setTitle(`🏖️ طلب إجازة #${id}`)
-    .setDescription(
-      [
-        `## ${statusHeadline}`,
-        record.userId ? `**من فتح التذكرة:** <@${record.userId}>` : null,
-        record.reason ? `**السبب:** ${record.reason}` : null,
-        record.duration ? `**مدة الإجازة:** ${record.duration}` : null,
-        `**بواسطة الإدارة العليا:** <@${interaction.user.id}>`,
-      ]
-        .filter(Boolean)
-        .join('\n')
-    )
-    .setTimestamp();
-
-  await interaction.update({
-    embeds: [resultEmbed],
-    components: [],
-  });
-
-  if (record.channelId && interaction.channelId !== record.channelId) {
-    const ticketCh = interaction.guild?.channels.cache.get(record.channelId);
-    if (ticketCh?.isTextBased()) {
-      await ticketCh
-        .send({
-          content: record.userId ? `<@${record.userId}>` : undefined,
-          embeds: [resultEmbed],
-        })
-        .catch(() => {});
-    }
-  }
-}
-
-client.on('voiceStateUpdate', (oldState, newState) => {
-  client.voiceTracker
-    .handleVoiceStateUpdate(oldState, newState)
-    .catch((err) => console.error('[VOICE TRACKER ERROR]:', err));
-});
-
-client.on('interactionCreate', async (interaction) => {
-  try {
-    if (interaction.isChatInputCommand()) {
-      const cmd = client.commands.get(interaction.commandName);
-      if (!cmd) return;
-      const cfg = interaction.guildId ? getGuildConfig(interaction.guildId) : {};
-      await cmd.execute(interaction, {
-        pointsService: client.points,
-        pointsLogChannelId: cfg.pointsLogChannelId || null,
-      });
-      return;
-    }
-
-    if (
-      (interaction.isButton() ||
-        interaction.isStringSelectMenu() ||
-        interaction.isModalSubmit()) &&
-      interaction.customId?.startsWith('ticket_')
-    ) {
-      await ticketCmd.handleComponent(interaction);
-      return;
-    }
-
-    if (interaction.isButton() && interaction.customId?.startsWith('shift_')) {
-      await shiftCmd.handleShiftComponent(interaction);
-      return;
-    }
-
-    if (
-      (interaction.isButton() || interaction.isModalSubmit()) &&
-      (interaction.customId === 'vac_open_modal' ||
-        interaction.customId === 'vac_submit_modal')
-    ) {
-      await vacationCmd.handleVacationComponent(interaction);
-      return;
-    }
-
-    if (interaction.isButton()) {
-      if (interaction.customId?.startsWith('music_')) {
-        await handleMusicButton(interaction);
-        return;
-      }
-
-      if (interaction.customId?.startsWith('vac_')) {
-        await handleVacationButton(interaction);
-      }
-    }
-  } catch (error) {
-    console.error('Interaction error:', error);
-    if (interaction.isRepliable()) {
-      await sendEphemeral(interaction, '❌ حدث خطأ أثناء تنفيذ هذا الإجراء.').catch(
-        () => {}
-      );
-    }
-  }
-});
-
-client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger));
-
-client.on('messageCreate', async (message) => {
-  await handleTicketMessage(message);
-
-  if (!message.guild || message.author?.bot) return;
-
-  const { aiChannelId } = getGuildConfig(message.guild.id);
-  const botMentionRegex = message.client.user
-    ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
-    : null;
-  const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
-  const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
-
-  if (!isInAiChannel && !isMentioned) return;
-
-  const cleanPrompt = botMentionRegex
-    ? message.content.replace(botMentionRegex, '').trim()
-    : message.content.trim();
-
-  if (!cleanPrompt) return;
-
-  if (!message.client.ai?.isConfigured()) {
-    await message.channel
-      .send('⚠️ لم يتم ضبط مفتاح `GEMINI_API_KEY` في متغيرات البيئة بعد.')
-      .catch((err) => console.error('[AI CONFIG MSG ERROR]:', err));
-    return;
-  }
-
-  const typingTimer = setInterval(() => {
-    message.channel.sendTyping().catch(() => {});
-  }, 6000);
-
-  try {
-    await message.channel.sendTyping().catch(() => {});
-    const canModerate = canUseAiModeration(message.member, message.guild.id);
-    const historyKey = `${message.guild.id}:${message.channelId}`;
-
-    const { reply, modAction } = await message.client.ai.ask(
-      historyKey,
-      cleanPrompt,
-      message.member?.displayName || message.author.username,
-      { canModerate }
-    );
-
-    let modSummary = '';
-    if (modAction) {
-      const execResult = await executeAiModeration(message, modAction);
-      modSummary = `\n\n${execResult.summary}`;
-    }
-
-    const fullText = `${reply}${modSummary}`.trim();
-    const parts = splitDiscordMessage(fullText);
-
-    for (let i = 0; i < parts.length; i += 1) {
-      try {
-        if (i === 0) {
-          await message.reply(parts[i]);
-        } else {
-          await message.channel.send(parts[i]);
-        }
-      } catch (sendErr) {
-        console.error('[DISCORD REPLY ERROR]:', sendErr);
-        await message.channel.send(parts[i]).catch((fallbackErr) => {
-          console.error('[DISCORD FALLBACK SEND ERROR]:', fallbackErr);
-        });
-      }
-    }
-  } catch (err) {
-    console.error('[AI CHAT ERROR]:', err);
-    await message.channel
-      .send(`❌ تعذر الحصول على رد من الذكاء الاصطناعي: ${err.message}`)
-      .catch((replyErr) => console.error('[AI ERROR REPLY FAILED]:', replyErr));
-  } finally {
-    clearInterval(typingTimer);
-  }
-});
-
-client.once('clientReady', async (c) => {
-  console.log(`Logged in as ${c.user.tag}`);
-  client.voiceTracker.start();
-  try {
-    await registerSlashCommands(c);
-  } catch (err) {
-    console.error('Failed to register slash commands:', err);
-  }
-});
-
-const flushOnExit = async () => {
-  client.voiceTracker.stop();
-  await client.voiceTracker.flushAll().catch(() => {});
-  process.exit(0);
-};
-process.on('SIGINT', flushOnExit);
-process.on('SIGTERM', flushOnExit);
-
-startWebServer({ client });
-client.login(process.env.DISCORD_TOKEN);
+      music.skip(interaction.guildId) ? '⏭️ تم التخط
