@@ -262,6 +262,31 @@ async function getOrCreateRole(guild, { name, color }) {
   return { role, created: true };
 }
 
+async function applyStaffCategoryPermissions(guild, category, roleIds) {
+  const staffRoleIds = [
+    roleIds.Owner,
+    roleIds['Upper │ Management'],
+    roleIds['MC │ Staff'],
+  ].filter(Boolean);
+
+  const overwrites = [
+    {
+      id: guild.roles.everyone.id,
+      deny: [PermissionFlagsBits.ViewChannel],
+    },
+    ...staffRoleIds.map((roleId) => ({
+      id: roleId,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.SendMessages,
+      ],
+    })),
+  ];
+
+  await category.permissionOverwrites.set(overwrites).catch(() => {});
+}
+
 async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
   const cleaned = String(query || '').trim();
   if (!cleaned) return null;
@@ -382,6 +407,7 @@ export async function execute(interaction) {
   const missingMembers = [];
   const detected = {};
   const channelsByRole = {};
+  const privateCategories = [];
 
   const store = loadStore() || {};
   store.buildSnapshots = store.buildSnapshots || {};
@@ -408,14 +434,18 @@ export async function execute(interaction) {
       createdChannels++;
       if (!snapshot.categoryIds.includes(parent.id)) snapshot.categoryIds.push(parent.id);
     }
+    if (cat.privateToStaff) {
+      privateCategories.push(parent);
+    }
 
     for (const ch of cat.channels || cat.text || []) {
       const name = typeof ch === 'string' ? ch : ch.name;
       if (!name) continue;
+      const isVoice = typeof ch === 'object' && ch.type === 'voice';
 
       const { channel, created } = await getOrCreateChannel(guild, {
         name,
-        type: ChannelType.GuildText,
+        type: isVoice ? ChannelType.GuildVoice : ChannelType.GuildText,
         parentId: parent.id,
       });
       if (created) {
@@ -423,8 +453,10 @@ export async function execute(interaction) {
         if (!snapshot.channelIds.includes(channel.id)) snapshot.channelIds.push(channel.id);
       }
 
-      const role = matchChannelRole(name, detected);
-      if (role) channelsByRole[role] = channel;
+      if (!isVoice) {
+        const role = matchChannelRole(name, detected);
+        if (role) channelsByRole[role] = channel;
+      }
     }
 
     for (const vc of cat.voice || []) {
@@ -466,6 +498,10 @@ export async function execute(interaction) {
         assignedCount++;
       }
     }
+  }
+
+  for (const category of privateCategories) {
+    await applyStaffCategoryPermissions(guild, category, roleIds);
   }
 
   // 3. حفظ أرقام الرومات واللوجات والرولات والـ snapshot في store.js
