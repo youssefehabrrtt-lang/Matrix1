@@ -37,6 +37,8 @@ import * as pointsCmd from './commands/points.js';
 import * as voiceLogCmd from './commands/voice-log.js';
 import { getAiConfig, canUseAiModeration } from './commands/ai.js';
 
+const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
+
 process.on('unhandledRejection', (err) => {
   console.error('[UNHANDLED REJECTION]:', err);
 });
@@ -75,77 +77,87 @@ function getGuildConfig(guildId) {
   };
 }
 
+let storeQueue = Promise.resolve();
+
+function runSerializedStore(fn) {
+  const next = storeQueue.then(fn, fn);
+  storeQueue = next.catch(() => {});
+  return next;
+}
+
 const storeAdapter = {
   async transaction(fn) {
-    const store = loadStore();
-    if (!store.pointsUsers) store.pointsUsers = {};
-    if (!Array.isArray(store.pointTransactions)) store.pointTransactions = [];
+    return runSerializedStore(async () => {
+      const store = loadStore();
+      if (!store.pointsUsers) store.pointsUsers = {};
+      if (!Array.isArray(store.pointTransactions)) store.pointTransactions = [];
 
-    const tx = {
-      async getOrCreateUserPoints(guildId, userId) {
-        const key = `${guildId}:${userId}`;
-        if (!store.pointsUsers[key]) {
-          store.pointsUsers[key] = {
+      const tx = {
+        async getOrCreateUserPoints(guildId, userId) {
+          const key = `${guildId}:${userId}`;
+          if (!store.pointsUsers[key]) {
+            store.pointsUsers[key] = {
+              guild_id: guildId,
+              user_id: userId,
+              balance: 0,
+              voice_seconds_acc: 0,
+            };
+          }
+          return store.pointsUsers[key];
+        },
+        async updateVoiceAcc(guildId, userId, remainderSeconds) {
+          const row = await tx.getOrCreateUserPoints(guildId, userId);
+          row.voice_seconds_acc = remainderSeconds;
+        },
+        async incrementBalance(guildId, userId, delta) {
+          const row = await tx.getOrCreateUserPoints(guildId, userId);
+          row.balance = Number(((row.balance || 0) + Number(delta)).toFixed(2));
+        },
+        async setBalance(guildId, userId, nextBalance) {
+          const row = await tx.getOrCreateUserPoints(guildId, userId);
+          row.balance = Number(Number(nextBalance).toFixed(2));
+        },
+        async hasTransaction(guildId, referenceId) {
+          return store.pointTransactions.some(
+            (t) => t.guild_id === guildId && t.reference_id === referenceId
+          );
+        },
+        async insertTransaction({ guildId, userId, delta, source, referenceId, reason }) {
+          store.pointTransactions.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             guild_id: guildId,
             user_id: userId,
-            balance: 0,
-            voice_seconds_acc: 0,
-          };
-        }
-        return store.pointsUsers[key];
-      },
-      async updateVoiceAcc(guildId, userId, remainderSeconds) {
-        const row = await tx.getOrCreateUserPoints(guildId, userId);
-        row.voice_seconds_acc = remainderSeconds;
-      },
-      async incrementBalance(guildId, userId, delta) {
-        const row = await tx.getOrCreateUserPoints(guildId, userId);
-        row.balance = Number(((row.balance || 0) + Number(delta)).toFixed(2));
-      },
-      async setBalance(guildId, userId, nextBalance) {
-        const row = await tx.getOrCreateUserPoints(guildId, userId);
-        row.balance = Number(Number(nextBalance).toFixed(2));
-      },
-      async hasTransaction(guildId, referenceId) {
-        return store.pointTransactions.some(
-          (t) => t.guild_id === guildId && t.reference_id === referenceId
-        );
-      },
-      async insertTransaction({ guildId, userId, delta, source, referenceId, reason }) {
-        store.pointTransactions.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          guild_id: guildId,
-          user_id: userId,
-          delta,
-          source,
-          reference_id: referenceId,
-          reason,
-          created_at: new Date().toISOString(),
-        });
-      },
-      async getTodayPointsBySource(guildId, userId, source) {
-        const today = new Date().toISOString().slice(0, 10);
-        return store.pointTransactions
-          .filter(
-            (t) =>
-              t.guild_id === guildId &&
-              t.user_id === userId &&
-              t.source === source &&
-              String(t.created_at).startsWith(today)
-          )
-          .reduce((sum, t) => sum + Number(t.delta || 0), 0);
-      },
-      async getLeaderboard(guildId, limit) {
-        return Object.values(store.pointsUsers)
-          .filter((u) => u.guild_id === guildId)
-          .sort((a, b) => (b.balance || 0) - (a.balance || 0))
-          .slice(0, limit);
-      },
-    };
+            delta,
+            source,
+            reference_id: referenceId,
+            reason,
+            created_at: new Date().toISOString(),
+          });
+        },
+        async getTodayPointsBySource(guildId, userId, source) {
+          const today = new Date().toISOString().slice(0, 10);
+          return store.pointTransactions
+            .filter(
+              (t) =>
+                t.guild_id === guildId &&
+                t.user_id === userId &&
+                t.source === source &&
+                String(t.created_at).startsWith(today)
+            )
+            .reduce((sum, t) => sum + Number(t.delta || 0), 0);
+        },
+        async getLeaderboard(guildId, limit) {
+          return Object.values(store.pointsUsers)
+            .filter((u) => u.guild_id === guildId)
+            .sort((a, b) => (b.balance || 0) - (a.balance || 0))
+            .slice(0, limit);
+        },
+      };
 
-    const result = await fn(tx);
-    saveStore(store);
-    return result;
+      const result = await fn(tx);
+      saveStore(store);
+      return result;
+    });
   },
   async getOrCreateUserPoints(guildId, userId) {
     return storeAdapter.transaction((tx) => tx.getOrCreateUserPoints(guildId, userId));
@@ -154,6 +166,14 @@ const storeAdapter = {
     return storeAdapter.transaction((tx) => tx.getLeaderboard(guildId, limit));
   },
 };
+
+async function getTextChannelSafe(guild, channelId) {
+  if (!guild || !channelId) return null;
+  const cached = guild.channels.cache.get(channelId);
+  if (cached?.isTextBased()) return cached;
+  const fetched = await guild.channels.fetch(channelId).catch(() => null);
+  return fetched?.isTextBased() ? fetched : null;
+}
 
 const client = new Client({
   intents: [
@@ -189,7 +209,9 @@ client.voiceTracker.onPointsAwarded = async ({
   reason,
 }) => {
   if (!guildId) return;
-  const guild = client.guilds.cache.get(guildId) || null;
+  const guild =
+    client.guilds.cache.get(guildId) ||
+    (await client.guilds.fetch(guildId).catch(() => null));
   const { pointsLogChannelId } = getGuildConfig(guildId);
   await sendPointsLog({
     client,
@@ -268,7 +290,7 @@ async function resolveGuildMember(guild, rawTarget) {
   );
   if (cachedMatch) return cachedMatch;
 
-  const members = await guild.members.fetch().catch(() => null);
+  const members = await guild.members.fetch({ query: normalized, limit: 15 }).catch(() => null);
   if (!members) return null;
 
   return (
@@ -352,40 +374,40 @@ async function executeAiModeration(message, modAction) {
       reason: `${modAction.reason} (بواسطة ${message.author.tag} عبر شات AI)`,
     });
 
-    const store = loadStore();
-    if (!Array.isArray(store.aiModLogs)) store.aiModLogs = [];
-    store.aiModLogs.push({
-      type: 'ban',
-      targetId: targetMember.id,
-      targetTag: targetMember.user.tag,
-      moderatorId: message.author.id,
-      moderatorTag: message.author.tag,
-      reason: modAction.reason,
-      createdAt: new Date().toISOString(),
+    await runSerializedStore(async () => {
+      const store = loadStore();
+      if (!Array.isArray(store.aiModLogs)) store.aiModLogs = [];
+      store.aiModLogs.push({
+        type: 'ban',
+        targetId: targetMember.id,
+        targetTag: targetMember.user.tag,
+        moderatorId: message.author.id,
+        moderatorTag: message.author.tag,
+        reason: modAction.reason,
+        createdAt: new Date().toISOString(),
+      });
+      saveStore(store);
     });
-    saveStore(store);
 
-    if (cfg.banLogChannelId) {
-      const banCh = guild.channels.cache.get(cfg.banLogChannelId);
-      if (banCh?.isTextBased()) {
-        await banCh
-          .send({
-            embeds: [
-              new EmbedBuilder()
-                .setColor(0xed4245)
-                .setTitle('🔨 لوج بان — شات AI')
-                .setDescription(
-                  [
-                    `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`,
-                    `**السبب:** ${modAction.reason}`,
-                    `**تم بواسطة:** <@${message.author.id}>`,
-                  ].join('\n')
-                )
-                .setTimestamp(),
-            ],
-          })
-          .catch((err) => console.error('[BAN LOG SEND ERROR]:', err));
-      }
+    const banCh = await getTextChannelSafe(guild, cfg.banLogChannelId);
+    if (banCh) {
+      await banCh
+        .send({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(0xed4245)
+              .setTitle('🔨 لوج بان — شات AI')
+              .setDescription(
+                [
+                  `**العضو المحظور:** <@${targetMember.id}> (${targetMember.user.tag})`,
+                  `**السبب:** ${modAction.reason}`,
+                  `**تم بواسطة:** <@${message.author.id}>`,
+                ].join('\n')
+              )
+              .setTimestamp(),
+          ],
+        })
+        .catch((err) => console.error('[BAN LOG SEND ERROR]:', err));
     }
 
     return {
@@ -395,7 +417,9 @@ async function executeAiModeration(message, modAction) {
   }
 
   if (modAction.type === 'timeout') {
-    const durationMs = Number(modAction.durationMs || 10 * 60 * 1000);
+    const rawDuration = Number(modAction.durationMs || 10 * 60 * 1000);
+    const durationMs = Math.min(Math.max(rawDuration, 1000), MAX_TIMEOUT_MS);
+
     if (!targetMember.moderatable) {
       return {
         ok: false,
@@ -472,45 +496,45 @@ async function executeAiModeration(message, modAction) {
     };
   }
 
-  const store = loadStore();
-  if (!Array.isArray(store.warnings)) store.warnings = [];
-  store.warnings.push({
-    severity: isSoft ? 'soft' : 'normal',
-    targetId: targetMember.id,
-    targetTag: targetMember.user.tag,
-    moderatorId: message.author.id,
-    moderatorTag: message.author.tag,
-    reason: modAction.reason,
-    createdAt: new Date().toISOString(),
+  await runSerializedStore(async () => {
+    const store = loadStore();
+    if (!Array.isArray(store.warnings)) store.warnings = [];
+    store.warnings.push({
+      severity: isSoft ? 'soft' : 'normal',
+      targetId: targetMember.id,
+      targetTag: targetMember.user.tag,
+      moderatorId: message.author.id,
+      moderatorTag: message.author.tag,
+      reason: modAction.reason,
+      createdAt: new Date().toISOString(),
+    });
+    saveStore(store);
   });
-  saveStore(store);
 
   const targetLogChannelId = isSoft
     ? cfg.softWarnLogChannelId || cfg.warnLogChannelId
     : cfg.warnLogChannelId;
 
-  if (targetLogChannelId) {
-    const warnCh = guild.channels.cache.get(targetLogChannelId);
-    if (warnCh?.isTextBased()) {
-      await warnCh
-        .send({
-          embeds: [
-            new EmbedBuilder()
-              .setColor(isSoft ? 0xfee75c : 0xf59e0b)
-              .setTitle(isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI')
-              .setDescription(
-                [
-                  `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
-                  `**العضو:** <@${targetMember.id}> (${targetMember.user.tag})`,
-                  `**السبب:** ${modAction.reason}`,
-                  `**تم بواسطة:** <@${message.author.id}>`,
-                ].join('\n')
-              )
-              .setTimestamp(),
-          ],
-        })
-        .catch((err) => console.error('[WARN LOG SEND ERROR]:', err));
-    }
+  const warnCh = await getTextChannelSafe(guild, targetLogChannelId);
+  if (warnCh) {
+    await warnCh
+      .send({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(isSoft ? 0xfee75c : 0xf59e0b)
+            .setTitle(isSoft ? '🟡 لوج سوفت وورن — شات AI' : '🚨 لوج تحذير — شات AI')
+            .setDescription(
+              [
+                `**النوع:** ${isSoft ? 'سوفت وورن (تحذير خفيف)' : 'تحذير'}`,
+                `**العضو:** <@${targetMember.id}> (${targetMember.user.tag})`,
+                `**السبب:** ${modAction.reason}`,
+                `**تم بواسطة:** <@${message.author.id}>`,
+              ].join('\n')
+            )
+            .setTimestamp(),
+        ],
+      })
+      .catch((err) => console.error('[WARN LOG SEND ERROR]:', err));
   }
 
   return {
@@ -644,17 +668,22 @@ async function handleVacationButton(interaction) {
   const [, action, id] = interaction.customId.split('_');
   if (!id || (action !== 'approve' && action !== 'reject')) return;
 
-  const store = loadStore();
-  const record = store.vacations?.find((v) => String(v.id) === String(id));
+  const record = await runSerializedStore(async () => {
+    const store = loadStore();
+    const found = store.vacations?.find((v) => String(v.id) === String(id));
+    if (!found) return null;
+
+    found.status = action === 'approve' ? 'approved' : 'rejected';
+    found.reviewedBy = interaction.user.id;
+    found.reviewedTag = interaction.user.tag;
+    found.reviewedAt = new Date().toISOString();
+    saveStore(store);
+    return { ...found };
+  });
+
   if (!record) {
     return sendEphemeral(interaction, 'الطلب غير موجود.');
   }
-
-  record.status = action === 'approve' ? 'approved' : 'rejected';
-  record.reviewedBy = interaction.user.id;
-  record.reviewedTag = interaction.user.tag;
-  record.reviewedAt = new Date().toISOString();
-  saveStore(store);
 
   const isApproved = record.status === 'approved';
   const statusHeadline = isApproved
@@ -683,8 +712,8 @@ async function handleVacationButton(interaction) {
   });
 
   if (record.channelId && interaction.channelId !== record.channelId) {
-    const ticketCh = interaction.guild?.channels.cache.get(record.channelId);
-    if (ticketCh?.isTextBased()) {
+    const ticketCh = await getTextChannelSafe(interaction.guild, record.channelId);
+    if (ticketCh) {
       await ticketCh
         .send({
           content: record.userId ? `<@${record.userId}>` : undefined,
@@ -782,16 +811,15 @@ client.on('messageCreate', async (message) => {
   if (!message.guild || message.author?.bot) return;
 
   const { aiChannelId } = getGuildConfig(message.guild.id);
-  const botMentionRegex = message.client.user
-    ? new RegExp(`<@!?${message.client.user.id}>`, 'g')
-    : null;
-  const isMentioned = botMentionRegex ? botMentionRegex.test(message.content) : false;
+  const botId = message.client.user?.id;
+  const mentionPattern = botId ? new RegExp(`<@!?${botId}>`) : null;
+  const isMentioned = mentionPattern ? mentionPattern.test(message.content) : false;
   const isInAiChannel = aiChannelId && message.channelId === aiChannelId;
 
   if (!isInAiChannel && !isMentioned) return;
 
-  const cleanPrompt = botMentionRegex
-    ? message.content.replace(botMentionRegex, '').trim()
+  const cleanPrompt = botId
+    ? message.content.replace(new RegExp(`<@!?${botId}>`, 'g'), '').trim()
     : message.content.trim();
 
   if (!cleanPrompt) return;
