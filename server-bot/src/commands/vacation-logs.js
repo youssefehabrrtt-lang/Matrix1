@@ -7,16 +7,18 @@ import {
 } from 'discord.js';
 import { loadStore } from '../services/store.js';
 
-function getUpperMgmtRoleId() {
-  return (
+function getUpperMgmtRoleId(guildId, store) {
+  const envRoleId =
     process.env.UPPER_MANAGEMENT_ROLE_ID ||
     process.env.VACATION_APPROVER_ROLE_ID ||
     process.env.TICKET_STAFF_ROLE_ID ||
-    null
-  );
+    null;
+
+  if (envRoleId) return envRoleId;
+  return store?.guildConfigs?.[guildId]?.roleIds?.['Upper │ Management'] || null;
 }
 
-function canViewVacationLogs(member) {
+function canViewVacationLogs(member, store) {
   if (!member) return false;
   if (
     member.permissions?.has(PermissionFlagsBits.Administrator) ||
@@ -24,7 +26,7 @@ function canViewVacationLogs(member) {
   ) {
     return true;
   }
-  const roleId = getUpperMgmtRoleId();
+  const roleId = getUpperMgmtRoleId(member.guild?.id, store);
   return roleId ? member.roles?.cache?.has(roleId) : false;
 }
 
@@ -40,14 +42,15 @@ export const data = new SlashCommandBuilder()
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(interaction) {
-  if (!canViewVacationLogs(interaction.member)) {
+  const store = loadStore() || {};
+
+  if (!canViewVacationLogs(interaction.member, store)) {
     return interaction.reply({
       content: '❌ هذا الأمر مخصص للإدارة العليا فقط.',
       flags: MessageFlags.Ephemeral,
     });
   }
 
-  const store = loadStore();
   const vacations = Array.isArray(store.vacations) ? store.vacations : [];
 
   if (!vacations.length) {
@@ -89,11 +92,18 @@ export async function execute(interaction) {
       ? `${preview.slice(0, 3780)}\n... (راجع الملف المرفق لكامل اللوج)`
       : preview;
 
+  const cfg = store?.guildConfigs?.[interaction.guildId] || {};
+  const logChannelId = cfg.vacationLogChannelId || cfg.modLogChannelId || null;
+
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle(`🏖️ لوج الإجازات — الإدارة العليا (${ordered.length})`)
     .setDescription(description)
     .setTimestamp();
+
+  if (logChannelId) {
+    embed.setFooter({ text: `روم اللوج المربوطة: #${logChannelId}` });
+  }
 
   return interaction.reply({
     embeds: [embed],
