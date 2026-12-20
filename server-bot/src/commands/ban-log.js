@@ -5,6 +5,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import { loadStore } from '../services/store.js';
+import { getLogChannelId } from './build.js';
 
 export const data = new SlashCommandBuilder()
   .setName('ban-log')
@@ -26,6 +27,10 @@ export async function execute(interaction) {
     ? store.aiModLogs.filter((entry) => entry.type === 'ban')
     : [];
 
+  const banLogChannelId = interaction.guild
+    ? getLogChannelId(store, interaction.guild.id, 'ban')
+    : null;
+
   if (!logs.length) {
     return interaction.reply({
       content: '📭 لا توجد سجلات بان مسجلة حالياً.',
@@ -45,14 +50,18 @@ export async function execute(interaction) {
     ].join('\n');
   });
 
+  const embed = new EmbedBuilder()
+    .setColor(0xed4245)
+    .setTitle('🔨 سجل عمليات البان')
+    .setDescription(lines.join('\n\n').slice(0, 4000))
+    .setTimestamp();
+
+  if (banLogChannelId) {
+    embed.setFooter({ text: `روم لوج البان المربوطة: #${banLogChannelId}` });
+  }
+
   return interaction.reply({
-    embeds: [
-      new EmbedBuilder()
-        .setColor(0xed4245)
-        .setTitle('🔨 سجل عمليات البان')
-        .setDescription(lines.join('\n\n').slice(0, 4000))
-        .setTimestamp(),
-    ],
+    embeds: [embed],
     flags: MessageFlags.Ephemeral,
   });
 }
