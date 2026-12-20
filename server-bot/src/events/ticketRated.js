@@ -1,7 +1,10 @@
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { sendPointsLog } from '../services/pointsLogger.js';
 
-const BANNER_URL = 'https://example.com/ticket-rating-banner.png'; // استبدله برابط البانر المباشر
+const RATING_BANNER_URL =
+  process.env.TICKET_RATING_BANNER_URL ||
+  process.env.BANNER_URL ||
+  'https://example.com/ticket-rating-banner.png'; // استبدله برابط البانر المباشر
 
 const RATING_POINTS_MAP = {
   5: 1,
@@ -16,15 +19,54 @@ export function getPointsForRating(rating) {
   return RATING_POINTS_MAP[numeric] ?? 0;
 }
 
+export function buildRatingPanel({ guildId, ticketKey, staffId, ownerId }) {
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setDescription(
+      [
+        `# ⭐ تقييم التذكرة #${ticketKey}`,
+        `## قيّم تجربة الدعم مع <@${staffId}>`,
+        '• **5⭐** أو **4⭐** ← **+1 نقطة شِفت**',
+        '• **3⭐** أو **2⭐** ← **+0.5 نقطة شِفت**',
+        '• **1⭐** ← **0 نقطة**',
+      ].join('\n')
+    )
+    .setImage(RATING_BANNER_URL)
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    ...[5, 4, 3, 2, 1].map((score) =>
+      new ButtonBuilder()
+        .setCustomId(`ticket_rate_${score}_${guildId}_${ticketKey}`)
+        .setLabel(`${score}`)
+        .setEmoji('⭐')
+        .setStyle(
+          score >= 4
+            ? ButtonStyle.Success
+            : score >= 2
+              ? ButtonStyle.Primary
+              : ButtonStyle.Danger
+        )
+    )
+  );
+
+  return {
+    content: ownerId ? `<@${ownerId}>` : undefined,
+    embeds: [embed],
+    components: [row],
+  };
+}
+
 /**
- * يستدعى عند تقييم التيكيت بعد إغلاقه أو حله.
+ * يُستدعى عند تقييم التيكيت بعد إغلاقه أو حله.
  * يمنح النقاط حسب التقييم:
- * 5 أو 4 => 1 نقطة
- * 3 أو 2 => 0.5 نقطة
- * 1 => 0 نقطة
+ * - 5 أو 4 => 1 نقطة
+ * - 3 أو 2 => 0.5 نقطة
+ * - 1 => 0 نقطة
  */
 export async function handleTicketRated({
   client,
+  guild = null,
   pointsService,
   pointsLogChannelId,
   alertChannelId = null,
@@ -62,7 +104,7 @@ export async function handleTicketRated({
             `## التيكيت رقم \`#${ticketId}\``,
             `**المسؤول:** <@${staffId}>`,
             `**المقيّم:** <@${ratedById}>`,
-            `**التقييم:** ${numericRating} من 5`,
+            `**التقييم:** ${numericRating} ⭐`,
             comment ? `**الملاحظة:** ${comment}` : null,
             `**حالة النقاط:** ${
               result.awarded ? `تمت إضافة +${result.points} نقطة` : 'لم تُضف نقاط'
@@ -71,7 +113,7 @@ export async function handleTicketRated({
             .filter(Boolean)
             .join('\n')
         )
-        .setImage(BANNER_URL)
+        .setImage(RATING_BANNER_URL)
         .setTimestamp();
 
       await alertChannel.send({ embeds: [ratingEmbed] }).catch(console.error);
@@ -82,12 +124,13 @@ export async function handleTicketRated({
     return result;
   }
 
-  const reason = `مخلص تيكيت \`#${ticketId}\` والتقييم **${numericRating} من 5**${
+  const reason = `مخلص تيكيت \`#${ticketId}\` والتقييم **${numericRating} ⭐**${
     comment ? ` — ${comment}` : ''
   }`;
 
   await sendPointsLog({
     client,
+    guild,
     logChannelId: pointsLogChannelId,
     userId: staffId,
     earned: result.points,
