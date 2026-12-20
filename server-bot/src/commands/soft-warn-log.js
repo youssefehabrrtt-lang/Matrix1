@@ -2,6 +2,7 @@ import {
   SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
+  EmbedBuilder,
   MessageFlags,
 } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
@@ -20,7 +21,7 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction) {
   const channel = interaction.options.getChannel('channel', true);
-  const store = loadStore();
+  const store = loadStore() || {};
 
   store.guildConfigs ??= {};
   store.guildConfigs[interaction.guildId] ??= {};
@@ -28,8 +29,21 @@ export async function execute(interaction) {
   store.guildConfigs[interaction.guildId].updatedAt = new Date().toISOString();
   saveStore(store);
 
+  const embed = new EmbedBuilder()
+    .setColor(0xf39c12)
+    .setDescription(
+      [
+        '# ⚠️ تم تحديث لوج السوفت وورن',
+        '',
+        `## الروم المحددة: ${channel}`,
+        `• **المعرف:** \`${channel.id}\``,
+      ].join('\n')
+    );
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+
   return interaction.reply({
-    content: `✅ تم تعيين ${channel} كروم لوج السوفت وورن.`,
+    embeds: [embed],
     flags: MessageFlags.Ephemeral,
   });
 }
