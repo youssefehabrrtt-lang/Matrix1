@@ -32,6 +32,15 @@ function parseUserIds(input) {
   ];
 }
 
+function escapeHtml(value = '') {
+  return String(value)
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"')
+    .replace(/'/g, ''');
+}
+
 export function startWebServer({ client } = {}) {
   const app = express();
   const port = Number(process.env.PORT || process.env.WEB_PORT || 8080);
@@ -49,6 +58,129 @@ export function startWebServer({ client } = {}) {
       client?.guilds?.cache?.first()?.id;
     return guildId ? client?.guilds?.cache?.get(guildId) : null;
   }
+
+  // عارض سجل التذكرة أونلاين (زر Open Ticket في تشانل سجل التذاكر)
+  app.get('/tickets/:ticketId', (req, res) => {
+    const { ticketId } = req.params;
+    const store = loadStore() || {};
+    const transcripts = store.ticketTranscripts || {};
+    const tickets = Array.isArray(store.tickets) ? store.tickets : [];
+
+    const ticket =
+      transcripts[ticketId] ||
+      Object.values(transcripts).find(
+        (t) =>
+          String(t?.id) === String(ticketId) ||
+          String(t?.channelId) === String(ticketId) ||
+          String(t?.number) === String(ticketId)
+      ) ||
+      tickets.find(
+        (t) =>
+          String(t?.id) === String(ticketId) ||
+          String(t?.channelId) === String(ticketId) ||
+          String(t?.number) === String(ticketId)
+      );
+
+    if (!ticket) {
+      return res.status(404).type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8" /><title>السجل غير موجود</title></head>
+<body style="font-family:system-ui,sans-serif;background:#1e1f22;color:#dbdee1;display:grid;place-items:center;min-height:100vh;margin:0">
+  <div style="background:#2b2d31;padding:24px 32px;border-radius:12px;border:1px solid #3f4147">
+    <h2 style="margin:0 0 8px">لم يتم العثور على سجل هذه التذكرة</h2>
+    <p style="margin:0;color:#949ba4">المعرف: \${escapeHtml(ticketId)}</p>
+  </div>
+</body></html>`);
+    }
+
+    const msgs = Array.isArray(ticket.messages) ? ticket.messages : [];
+    const messagesHtml = msgs
+      .map((m) => {
+        const time = m.timestamp
+          ? new Date(m.timestamp).toLocaleString('ar-EG')
+          : '';
+        const isStaff =
+          ticket.claimedBy && String(m.authorId) === String(ticket.claimedBy);
+        const isOwner =
+          ticket.ownerId && String(m.authorId) === String(ticket.ownerId);
+        const badgeText = isStaff ? 'المستلم' : isOwner ? 'صاحب التذكرة' : '';
+        const badgeClass = isStaff ? 'staff' : isOwner ? 'owner' : '';
+        const avatar = m.authorAvatar
+          ? `<img class="avatar" src="\${escapeHtml(m.authorAvatar)}" alt="" />`
+          : `<div class="avatar fallback">\${escapeHtml((m.authorTag || '?').slice(0, 1).toUpperCase())}</div>`;
+
+        const atts = Array.isArray(m.attachments)
+          ? m.attachments
+              .map(
+                (url) =>
+                  `<div class="att"><a href="\${escapeHtml(url)}" target="_blank" rel="noreferrer">📎 فتح المرفق</a></div>`
+              )
+              .join('')
+          : '';
+
+        return `
+          <div class="msg \${isStaff ? 'is-staff' : ''}">
+            \${avatar}
+            <div class="content-col">
+              <div class="meta">
+                <span class="author">\${escapeHtml(m.authorTag || m.authorId || 'مستخدم')}</span>
+                \${badgeText ? `<span class="badge ${badgeClass}">${badgeText}</span>` : ''}
+                <span class="time">\${escapeHtml(time)}</span>
+              </div>
+              <div class="body">\${escapeHtml(m.content || '(بدون نص)')}</div>
+              \${atts}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return res.type('html').send(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>سجل تيكت #\${escapeHtml(String(ticket.number ?? ticketId))}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#1e1f22; color:#dbdee1; }
+    header { position:sticky; top:0; z-index:10; background:#2b2d31; padding:16px 24px; border-bottom:1px solid #3f4147; display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center; }
+    header h1 { margin:0; font-size:18px; color:#fff; }
+    .meta-bar { display:flex; flex-wrap:wrap; gap:10px; font-size:13px; color:#b5bac1; }
+    .pill { background:#1e1f22; border:1px solid #3f4147; padding:5px 10px; border-radius:999px; }
+    main { max-width:960px; margin:24px auto; padding:0 16px 40px; display:flex; flex-direction:column; gap:12px; }
+    .msg { display:flex; gap:12px; background:#2b2d31; border-radius:10px; padding:14px 16px; border-right:3px solid #5865f2; }
+    .msg.is-staff { border-right-color:#2ecc71; }
+    .avatar { width:40px; height:40px; border-radius:50%; object-fit:cover; flex-shrink:0; }
+    .avatar.fallback { display:grid; place-items:center; background:#4e5058; color:#fff; font-weight:700; }
+    .content-col { min-width:0; flex:1; }
+    .meta { display:flex; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap; }
+    .author { font-weight:700; color:#fff; font-size:14px; }
+    .badge { font-size:11px; padding:2px 7px; border-radius:4px; font-weight:700; }
+    .badge.staff { background:#2ecc71; color:#0b1f14; }
+    .badge.owner { background:#5865f2; color:#fff; }
+    .time { color:#949ba4; font-size:12px; margin-right:auto; }
+    .body { white-space:pre-wrap; word-break:break-word; line-height:1.6; font-size:14px; }
+    .att { margin-top:8px; }
+    .att a { color:#00a8fc; text-decoration:none; font-size:13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎫 سجل التذكرة #${escapeHtml(String(ticket.number ?? ticketId))} — ${escapeHtml(ticket.typeLabel || ticket.type || 'تذكرة')}</h1>
+    <div class="meta-bar">
+      <span class="pill">صاحب التذكرة: <b>\${escapeHtml(ticket.ownerTag || ticket.ownerId || 'غير معروف')}</b></span>
+      <span class="pill">المستلم: <b>\${escapeHtml(ticket.claimedTag || ticket.claimedBy || 'لم تُستلم')}</b></span>
+      <span class="pill">المُغلق: <b>\${escapeHtml(ticket.closedByTag || ticket.closedBy || 'غير محدد')}</b></span>
+      <span class="pill">الرسائل: <b>\${msgs.length}</b></span>
+    </div>
+  </header>
+  <main>
+    \${messagesHtml || '<div class="msg"><div class="content-col"><div class="body">لا توجد رسائل محفوظة لهذه التذكرة.</div></div></div>'}
+  </main>
+</body>
+</html>`);
+  });
 
   app.get('/', (req, res) => {
     if (fs.existsSync(indexHtmlPath)) {
@@ -204,421 +336,4 @@ export function startWebServer({ client } = {}) {
         for (const k of logKeys) {
           const el = document.getElementById('cfg_' + k);
           el.innerHTML = logOpts;
-          if (mg.config && mg.config[k]) el.value = mg.config[k];
-        }
-      }
-    }
-    async function sendChannel() {
-      const r = await fetch('/api/send-channel', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ channelId: document.getElementById('channelId').value, content: document.getElementById('channelMsg').value })
-      });
-      out(await r.json());
-    }
-    async function sendDm() {
-      const r = await fetch('/api/send-dm', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value })
-      });
-      out(await r.json());
-    }
-    async function createChannel() {
-      const r = await fetch('/api/channels/create', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ name: document.getElementById('newChannelName').value, type: Number(document.getElementById('newChannelType').value) })
-      });
-      out(await r.json());
-      saveToken();
-    }
-    async function deleteChannel() {
-      const r = await fetch('/api/channels/' + document.getElementById('deleteChannelId').value, {
-        method: 'DELETE', headers: headers()
-      });
-      out(await r.json());
-      saveToken();
-    }
-    async function toggleRole(action) {
-      const r = await fetch('/api/roles/toggle', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action })
-      });
-      out(await r.json());
-    }
-    async function runMod() {
-      const r = await fetch('/api/moderation', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({
-          userId: document.getElementById('modMemberId').value,
-          action: document.getElementById('modAction').value,
-          minutes: Number(document.getElementById('modMinutes').value || 10),
-          reason: document.getElementById('modReason').value || 'Dashboard moderation'
-        })
-      });
-      out(await r.json());
-    }
-    async function saveConfig() {
-      const body = {};
-      for (const k of logKeys) body[k] = document.getElementById('cfg_' + k).value || null;
-      const r = await fetch('/api/guild-config', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-      out(await r.json());
-    }
-    if (tokenInput.value) saveToken();
-  </script>
-</body>
-</html>`);
-  });
-
-  app.use('/api', (req, res, next) => {
-    if (!isAuthorized(req)) {
-      return res.status(401).json({ ok: false, error: 'Unauthorized: invalid dashboard token' });
-    }
-    return next();
-  });
-
-  app.get('/api/overview', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const channels = guild.channels.cache
-        .filter((c) => c.type === ChannelType.GuildText && c.viewable)
-        .map((c) => ({ id: c.id, name: c.name, category: c.parent?.name || '' }))
-        .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-
-      if (guild.members.cache.size < 200) {
-        await guild.members.fetch({ time: 5000 }).catch(() => {});
-      }
-
-      const members = guild.members.cache
-        .filter((m) => !m.user.bot)
-        .map((m) => ({
-          id: m.id,
-          tag: m.user.tag,
-          displayName: m.displayName,
-        }))
-        .slice(0, 300);
-
-      return res.json({
-        ok: true,
-        botTag: client.user.tag,
-        guild: { id: guild.id, name: guild.name },
-        channels,
-        members,
-      });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.get('/api/guild-management', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const roles = guild.roles.cache
-        .filter((r) => r.id !== guild.id)
-        .sort((a, b) => b.position - a.position)
-        .map((r) => ({ id: r.id, name: r.name, color: r.hexColor, managed: r.managed }));
-
-      const channels = guild.channels.cache.map((c) => ({
-        id: c.id,
-        name: c.name,
-        type: c.type,
-        parentId: c.parentId || null,
-      }));
-
-      const store = loadStore() || {};
-      const config = store.guildConfigs?.[guild.id] || {};
-
-      return res.json({
-        ok: true,
-        guild: { id: guild.id, name: guild.name },
-        roles,
-        channels,
-        config,
-      });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/channels/create', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const { name, type = ChannelType.GuildText, parentId } = req.body || {};
-      if (!String(name || '').trim()) {
-        return res.status(400).json({ ok: false, error: 'Channel name is required' });
-      }
-
-      const channel = await guild.channels.create({
-        name: String(name).trim(),
-        type: Number(type),
-        parent: parentId || undefined,
-      });
-
-      return res.json({ ok: true, channel: { id: channel.id, name: channel.name } });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.delete('/api/channels/:channelId', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const channel = await guild.channels.fetch(req.params.channelId).catch(() => null);
-      if (!channel) {
-        return res.status(404).json({ ok: false, error: 'Channel not found' });
-      }
-
-      await channel.delete('Dashboard delete action');
-      return res.json({ ok: true, deletedId: channel.id });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/roles/toggle', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const { userId, roleId, action = 'add' } = req.body || {};
-      const member = await guild.members.fetch(String(userId || '')).catch(() => null);
-      const role = guild.roles.cache.get(String(roleId || ''));
-      if (!member || !role) {
-        return res.status(404).json({ ok: false, error: 'Member or role not found' });
-      }
-
-      if (action === 'remove') {
-        await member.roles.remove(role, 'Dashboard role remove');
-      } else {
-        await member.roles.add(role, 'Dashboard role add');
-      }
-
-      return res.json({ ok: true, userId: member.id, roleId: role.id, action });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/moderation', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const { action, userId, reason = 'Dashboard moderation', minutes = 10 } = req.body || {};
-      if (!userId) {
-        return res.status(400).json({ ok: false, error: 'userId is required' });
-      }
-
-      if (action === 'ban') {
-        await guild.members.ban(String(userId), { reason });
-      } else if (action === 'kick') {
-        const member = await guild.members.fetch(String(userId));
-        await member.kick(reason);
-      } else if (action === 'timeout') {
-        const member = await guild.members.fetch(String(userId));
-        const ms = Math.max(1, Number(minutes) || 10) * 60 * 1000;
-        await member.timeout(ms, reason);
-      } else {
-        return res.status(400).json({ ok: false, error: 'Unsupported moderation action' });
-      }
-
-      return res.json({ ok: true, action, userId });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/guild-config', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const allowedKeys = [
-        'pointsLogChannelId',
-        'banLogChannelId',
-        'warnLogChannelId',
-        'softWarnLogChannelId',
-        'modLogChannelId',
-        'aiChannelId',
-      ];
-
-      const store = loadStore() || {};
-      store.guildConfigs ??= {};
-      const current = store.guildConfigs[guild.id] || {};
-      for (const key of allowedKeys) {
-        if (key in (req.body || {})) {
-          current[key] = req.body[key] || null;
-        }
-      }
-      current.updatedAt = new Date().toISOString();
-      store.guildConfigs[guild.id] = current;
-      saveStore(store);
-
-      return res.json({ ok: true, config: current });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/send-channel', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-
-      const { channelId, content, embedTitle, embedColor } = req.body || {};
-      const trimmed = String(content || '').trim();
-      if (!channelId || !trimmed) {
-        return res.status(400).json({ ok: false, error: 'channelId and content are required' });
-      }
-
-      const channel = await client.channels.fetch(channelId).catch(() => null);
-      if (!channel?.isTextBased?.()) {
-        return res.status(404).json({ ok: false, error: 'Text channel not found' });
-      }
-
-      const payload = embedTitle
-        ? {
-            embeds: [
-              new EmbedBuilder()
-                .setColor(Number.parseInt(String(embedColor || '5865f2').replace('#', ''), 16) || 0x5865f2)
-                .setTitle(String(embedTitle).slice(0, 256))
-                .setDescription(trimmed.slice(0, 4000))
-                .setTimestamp(),
-            ],
-          }
-        : { content: trimmed.slice(0, 2000) };
-
-      const sent = await channel.send(payload);
-
-      const store = loadStore();
-      store.webBroadcasts ??= [];
-      store.webBroadcasts.unshift({
-        id: sent.id,
-        mode: 'channel',
-        channelId: channel.id,
-        channelName: channel.name || channel.id,
-        content: trimmed,
-        sentAt: new Date().toISOString(),
-      });
-      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
-      saveStore(store);
-
-      return res.json({ ok: true, messageId: sent.id });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/send-dm', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-
-      const { targets, content, asEmbed } = req.body || {};
-      const trimmed = String(content || '').trim();
-      const userIds = parseUserIds(targets);
-
-      if (!userIds.length || !trimmed) {
-        return res.status(400).json({ ok: false, error: 'At least one valid user ID and content are required' });
-      }
-
-      const results = [];
-      for (const userId of userIds) {
-        try {
-          const user = await client.users.fetch(userId);
-          const payload = asEmbed
-            ? {
-                embeds: [
-                  new EmbedBuilder()
-                    .setColor(0x5865f2)
-                    .setDescription(trimmed.slice(0, 4000))
-                    .setTimestamp(),
-                ],
-              }
-            : { content: trimmed.slice(0, 2000) };
-
-          await user.send(payload);
-          results.push({ userId, tag: user.tag, ok: true });
-        } catch (err) {
-          results.push({ userId, ok: false, error: err.message });
-        }
-      }
-
-      const store = loadStore();
-      store.webBroadcasts ??= [];
-      store.webBroadcasts.unshift({
-        id: `${Date.now()}`,
-        mode: 'dm',
-        targets: results,
-        content: trimmed,
-        sentAt: new Date().toISOString(),
-      });
-      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
-      saveStore(store);
-
-      return res.json({
-        ok: true,
-        sentCount: results.filter((r) => r.ok).length,
-        failedCount: results.filter((r) => !r.ok).length,
-        results,
-      });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.get('/api/history', (req, res) => {
-    const store = loadStore();
-    return res.json({ ok: true, items: (store.webBroadcasts || []).slice(0, 30) });
-  });
-
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`[WEB PANEL] Running on http://localhost:${port}`);
-  });
-
-  return app;
-}
+          if (mg.config && mg.config[k]) el.value = mg.
