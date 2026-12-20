@@ -2,6 +2,7 @@ import {
   SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
+  EmbedBuilder,
   MessageFlags,
 } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
@@ -20,17 +21,30 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction) {
   const channel = interaction.options.getChannel('channel', true);
-  const store = loadStore();
+  const store = loadStore() || {};
 
-  if (!store.guildConfigs) store.guildConfigs = {};
-  if (!store.guildConfigs[interaction.guildId]) {
-    store.guildConfigs[interaction.guildId] = {};
-  }
+  store.guildConfigs ??= {};
+  store.guildConfigs[interaction.guildId] ??= {};
   store.guildConfigs[interaction.guildId].warnLogChannelId = channel.id;
+  store.guildConfigs[interaction.guildId].updatedAt = new Date().toISOString();
   saveStore(store);
 
+  const embed = new EmbedBuilder()
+    .setColor(0xe74c3c)
+    .setDescription(
+      [
+        '# 🚨 تم تحديث لوج التحذيرات',
+        '',
+        `## الروم المحددة: ${channel}`,
+        '• أي تحذير يتم من شات AI أو تصعيد من السوفت وورن سيتنقل هنا فوراً.',
+        `• **المعرف:** \`${channel.id}\``,
+      ].join('\n')
+    );
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+
   return interaction.reply({
-    content: `✅ تم تعيين ${channel} كروم لوج التحذيرات التلقائي. أي تحذير يتم من شات AI سيتنقل هناك فوراً.`,
+    embeds: [embed],
     flags: MessageFlags.Ephemeral,
   });
 }
