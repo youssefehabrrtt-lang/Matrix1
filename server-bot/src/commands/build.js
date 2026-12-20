@@ -14,14 +14,22 @@ import * as vacationCmd from './vacation.js';
 import * as ticketCmd from './ticket.js';
 import { publishShiftPanel } from './shift.js';
 
+const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
+
 const RULES_EMBED_TEXT = [
   '# 📜 قوانين السيرفر',
+  '',
   '## الالتزام بالنظام واجب على الجميع',
-  '1. الاحترام المتبادل ومنع الإساءة أو الاستفزاز.',
-  '2. ممنوع السبام أو نشر الروابط المشبوهة خارج القنوات المخصصة.',
-  '3. الالتزام بفتح تيكيت للمشاكل والطلبات وعدم إزعاج الإدارة في الخاص.',
-  '4. في الشِفتات والرومات الصوتية: يُمنع التلاعب أو استغلال النقاط.',
-  '5. القرار الإداري يُنفذ أولاً، والاعتراض يكون عبر القنوات الرسمية.',
+  '',
+  '# 1. الاحترام المتبادل ومنع الإساءة أو الاستفزاز.',
+  '',
+  '# 2. ممنوع السبام أو نشر الروابط المشبوهة خارج القنوات المخصصة.',
+  '',
+  '# 3. الالتزام بفتح تيكيت للمشاكل والطلبات وعدم إزعاج الإدارة في الخاص.',
+  '',
+  '# 4. في الشِفتات والرومات الصوتية: يُمنع التلاعب أو استغلال النقاط.',
+  '',
+  '# 5. القرار الإداري يُنفذ أولاً، والاعتراض يكون عبر القنوات الرسمية.',
 ].join('\n');
 
 // تعريف الرولات المطلوبة (استبدل الأسماء بـ IDs حقيقية لو عندك لتأكيد الإسناد 100%)
@@ -93,6 +101,20 @@ const ROLES_CONFIG = [
   },
 ];
 
+// مساعد موحد لقراءة روم اللوج الصحيح في ban / warn / softwarn / shift / points
+export function getLogChannelId(store, guildId, type) {
+  const cfg = store?.guildConfigs?.[guildId] || {};
+  const map = {
+    ban: cfg.banLogChannelId || store?.banLogChannelId,
+    warn: cfg.warnLogChannelId || store?.warnLogChannelId,
+    softwarn: cfg.softWarnLogChannelId || store?.softWarnLogChannelId,
+    points: cfg.pointsLogChannelId || cfg.shiftLogChannelId || store?.pointsLogChannelId,
+    shift: cfg.shiftLogChannelId || cfg.pointsLogChannelId,
+    mod: cfg.modLogChannelId || store?.modLogChannelId,
+  };
+  return map[type] || map.mod || null;
+}
+
 export const data = new SlashCommandBuilder()
   .setName('build')
   .setDescription('بناء هيكل السيرفر أو التراجع عن كل ما أضافه /build')
@@ -124,6 +146,11 @@ function normalizeChannelName(name) {
 function matchChannelRole(channelName, detected) {
   const n = normalizeChannelName(channelName);
 
+  // تجاهل روم "تيكيتات الإدارة" القديمة نهائياً
+  if (n.includes('تيكيتات-الادارة') || n.includes('تيكيتات-الإدارة')) {
+    return null;
+  }
+
   if (!detected.rulesChannelId && (n.includes('rules') || n.includes('قواعد') || n.includes('قوانين'))) {
     detected.rulesChannelId = channelName;
     return 'rules';
@@ -132,7 +159,14 @@ function matchChannelRole(channelName, detected) {
     detected.vacationChannelId = channelName;
     return 'vacation';
   }
-  if (!detected.ticketChannelId && (n.includes('ticket') || n.includes('تيكيت') || n.includes('دعم'))) {
+  if (
+    !detected.ticketChannelId &&
+    (n.includes('فتح-التذكرة') ||
+      n.includes('فتح-التذكره') ||
+      n.includes('ticket') ||
+      n.includes('تيكيت') ||
+      n.includes('دعم'))
+  ) {
     detected.ticketChannelId = channelName;
     return 'ticket';
   }
@@ -144,6 +178,8 @@ function matchChannelRole(channelName, detected) {
     detected.aiChannelId = channelName;
     return 'ai';
   }
+
+  // اللوجات المتخصصة أولاً قبل اللوج العام
   if (!detected.pointsLogChannelId && (n.includes('points') || n.includes('نقاط'))) {
     detected.pointsLogChannelId = channelName;
     return 'pointsLog';
@@ -164,6 +200,7 @@ function matchChannelRole(channelName, detected) {
     detected.modLogChannelId = channelName;
     return 'modLog';
   }
+
   return null;
 }
 
@@ -236,7 +273,7 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
 
 async function publishRules(channel) {
   const embed = new EmbedBuilder().setColor(0x2b2d31).setDescription(RULES_EMBED_TEXT);
-  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+  if (RULES_BANNER_URL) embed.setImage(RULES_BANNER_URL);
   await channel.send({ embeds: [embed] });
 }
 
@@ -252,6 +289,7 @@ async function publishVacationPanel(channel) {
     .setDescription(
       [
         '# 🏖️ لوحة طلبات الإجازة',
+        '',
         '## قدّم طلب إجازتك من الزر بالأسفل',
         'سيتم مراجعة الطلب من قِبل الإدارة العليا والرد عليه في نفس السياق.',
       ].join('\n')
@@ -279,7 +317,8 @@ async function publishTicketPanel(channel) {
     .setColor(0x2ecc71)
     .setDescription(
       [
-        '# 🎫 نظام التيكيتات',
+        '# 🎫 فتح التذكرة',
+        '',
         '## افتح تيكيت للدعم أو الاستفسارات',
         'بعد حل المشكلة يمكنك تقييم الخدمة لتحديد نقاط الشِفت.',
       ].join('\n')
@@ -321,7 +360,6 @@ export async function execute(interaction) {
   const detected = {};
   const channelsByRole = {};
 
-  // سجل العناصر الجديدة فقط لحذفها عند /build unbuild
   const store = loadStore() || {};
   store.buildSnapshots = store.buildSnapshots || {};
   const prevSnapshot = store.buildSnapshots[guild.id] || {
@@ -453,7 +491,7 @@ export async function execute(interaction) {
     `## قنوات جديدة: ${createdChannels} | رولات جديدة: ${createdRoles} | إسناد: ${assignedCount}`,
     channelsByRole.rules ? `• القواعد: <#${channelsByRole.rules.id}>` : null,
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
-    channelsByRole.ticket ? `• التيكيتات: <#${channelsByRole.ticket.id}>` : null,
+    channelsByRole.ticket ? `• فتح التذكرة: <#${channelsByRole.ticket.id}>` : null,
     channelsByRole.shift ? `• لوحة الشِفت: <#${channelsByRole.shift.id}>` : null,
     channelsByRole.ai ? `• الذكاء الاصطناعي: <#${channelsByRole.ai.id}>` : null,
     channelsByRole.pointsLog ? `• لوج النقاط والشِفتات: <#${channelsByRole.pointsLog.id}>` : null,
@@ -500,7 +538,6 @@ async function handleBuildUnbuild(interaction, guild) {
   let deletedRoles = 0;
   let failedCount = 0;
 
-  // 1. حذف الرومات النصية والصوتية التي أضافها /build run
   for (const chId of [...(snapshot.channelIds || [])].reverse()) {
     const ch = await guild.channels.fetch(chId).catch(() => null);
     if (!ch) continue;
@@ -512,7 +549,6 @@ async function handleBuildUnbuild(interaction, guild) {
     }
   }
 
-  // 2. حذف الكاتيجوريات التي أضافها /build run
   for (const catId of [...(snapshot.categoryIds || [])].reverse()) {
     const cat = await guild.channels.fetch(catId).catch(() => null);
     if (!cat) continue;
@@ -524,7 +560,6 @@ async function handleBuildUnbuild(interaction, guild) {
     }
   }
 
-  // 3. حذف الرولات التي أضافها /build run
   for (const roleId of [...(snapshot.roleIds || [])].reverse()) {
     const role = await guild.roles.fetch(roleId).catch(() => null);
     if (!role) continue;
@@ -540,7 +575,6 @@ async function handleBuildUnbuild(interaction, guild) {
     }
   }
 
-  // 4. تنظيف الـ snapshot وتصفير معرفات القنوات المرتبطة بالـ guildConfig لو كانت من نفس البناء
   delete store.buildSnapshots[guild.id];
   if (store.guildConfigs?.[guild.id]) {
     store.guildConfigs[guild.id] = {
