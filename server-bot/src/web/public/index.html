@@ -88,9 +88,18 @@
   </div>
 
   <script>
-    const tokenStorageKey = '951357@matrix';
+    const tokenStorageKey = 'matrix_dashboard_token';
     const tokenInput = document.getElementById('token');
-    tokenInput.value = localStorage.getItem(tokenStorageKey) || tokenStorageKey;
+    tokenInput.value = localStorage.getItem(tokenStorageKey) || '';
+
+    function escapeHtml(value = '') {
+      return String(value)
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>')
+        .replace(/"/g, '"')
+        .replace(/'/g, ''');
+    }
 
     function saveToken() {
       const val = tokenInput.value.trim();
@@ -113,17 +122,21 @@
       try {
         const res = await fetch('/api/overview', { headers: headers() });
         const data = await res.json();
-        if (!data.ok) throw new Error(data.error);
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         statusEl.value = `متصل: ${data.botTag} — ${data.guild.name}`;
         const chSel = document.getElementById('channelSelect');
-        chSel.innerHTML = data.channels.map(c => `<option value="${c.id}">#${c.name}</option>`).join('');
+        chSel.innerHTML = data.channels
+          .map(c => `<option value="${escapeHtml(c.id)}">#${escapeHtml(c.name)}</option>`)
+          .join('');
 
         const mSel = document.getElementById('memberQuick');
         mSel.innerHTML = '<option value="">-- اختر عضو لإضافة ID بتاعه --</option>' +
-          data.members.map(m => `<option value="${m.id}">${m.displayName} (${m.id})</option>`).join('');
+          data.members
+            .map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`)
+            .join('');
 
-        loadHistory();
+        await loadHistory();
       } catch (e) {
         statusEl.value = `خطأ: ${e.message}`;
       }
@@ -155,9 +168,9 @@
           }),
         });
         const data = await res.json();
-        if (!data.ok) throw new Error(data.error);
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         el.textContent = '✅ تم إرسال الرسالة بنجاح.';
-        loadHistory();
+        await loadHistory();
       } catch (e) {
         el.className = 'status err';
         el.textContent = `❌ ${e.message}`;
@@ -178,9 +191,9 @@
           }),
         });
         const data = await res.json();
-        if (!data.ok) throw new Error(data.error);
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         el.textContent = `✅ تم الإرسال لـ ${data.sentCount} وفشل ${data.failedCount}.`;
-        loadHistory();
+        await loadHistory();
       } catch (e) {
         el.className = 'status err';
         el.textContent = `❌ ${e.message}`;
@@ -188,16 +201,20 @@
     }
 
     async function loadHistory() {
-      const res = await fetch('/api/history', { headers: headers() });
-      const data = await res.json();
-      if (!data.ok) return;
       const box = document.getElementById('history');
-      box.innerHTML = (data.items || []).map(item => {
-        const dest = item.mode === 'channel'
-          ? `روم #${item.channelName}`
-          : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
-        return `<div class="hist-item"><strong>${dest}</strong> — ${item.content}</div>`;
-      }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
+      try {
+        const res = await fetch('/api/history', { headers: headers() });
+        const data = await res.json();
+        if (!res.ok || !data.ok) return;
+        box.innerHTML = (data.items || []).map(item => {
+          const dest = item.mode === 'channel'
+            ? `روم #${escapeHtml(item.channelName || item.channelId || '')}`
+            : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
+          return `<div class="hist-item"><strong>${dest}</strong> — ${escapeHtml(item.content || '')}</div>`;
+        }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
+      } catch {
+        // تجاهل خطأ التحديث الخلفي للسجل
+      }
     }
 
     loadOverview();
