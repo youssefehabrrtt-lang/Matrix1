@@ -2,6 +2,7 @@ import 'dotenv/config';
 import {
   Client,
   GatewayIntentBits,
+  Partials,
   Collection,
   EmbedBuilder,
   PermissionFlagsBits,
@@ -37,6 +38,7 @@ import * as voiceLogCmd from './commands/voice-log.js';
 import { getAiConfig, canUseAiModeration } from './commands/ai.js';
 
 const MAX_TIMEOUT_MS = 28 * 24 * 60 * 60 * 1000;
+const PURPLE_ACCENT = 0x8b5cf6;
 
 process.on('unhandledRejection', (err) => {
   console.error('[UNHANDLED REJECTION]:', err);
@@ -63,8 +65,7 @@ function getGuildConfig(guildId) {
       aiCfg.softWarnLogChannelId ||
       process.env.SOFT_WARN_LOG_CHANNEL_ID ||
       null,
-    voiceLogChannelId:
-      cfg.voiceLogChannelId || process.env.VOICE_LOG_CHANNEL_ID || null,
+    voiceLogChannelId: cfg.voiceLogChannelId || process.env.VOICE_LOG_CHANNEL_ID || null,
     modLogChannelId: cfg.modLogChannelId || process.env.MOD_LOG_CHANNEL_ID || null,
     rulesText: cfg.rulesText || null,
   };
@@ -177,6 +178,7 @@ const client = new Client({
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildModeration,
   ],
+  partials: [Partials.Channel, Partials.Message],
 });
 
 client.commands = new Collection();
@@ -638,7 +640,7 @@ async function handleMusicButton(interaction) {
     return sendEphemeral(interaction, {
       embeds: [
         new EmbedBuilder()
-          .setColor(0x5865f2)
+          .setColor(PURPLE_ACCENT)
           .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
       ],
     });
@@ -804,7 +806,7 @@ client.on('guildMemberAdd', (member) => handleMemberJoin(member, client.logger))
 client.on('messageCreate', async (message) => {
   await handleTicketMessage(message);
 
-  if (!message.guild || message.author?.bot) return;
+  if (!message.guild || message.author?.bot || !message.channel?.isTextBased()) return;
 
   const { aiChannelId } = getGuildConfig(message.guild.id);
   const botId = message.client.user?.id;
@@ -886,7 +888,10 @@ client.once('clientReady', async (c) => {
   }
 });
 
+let shuttingDown = false;
 const flushOnExit = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
   voiceLogCmd.clearAllAfkTimers?.();
   client.voiceTracker.stop();
   await client.voiceTracker.flushAll().catch(() => {});
