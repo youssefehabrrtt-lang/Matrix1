@@ -230,13 +230,21 @@ export const data = new SlashCommandBuilder()
   );
 
 export async function execute(interaction) {
+  if (!interaction.guildId) {
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   const sub = interaction.options.getSubcommand();
-  const store = loadStore();
+  const store = loadStore() || {};
   const cfg = ensureGuildAiConfig(store, interaction.guildId);
 
   if (sub === 'set-channel') {
     const channel = interaction.options.getChannel('channel', true);
     cfg.aiChannelId = channel.id;
+    cfg.updatedAt = new Date().toISOString();
     store.aiChannelId = channel.id;
     saveStore(store);
 
@@ -261,6 +269,7 @@ export async function execute(interaction) {
     if (banLog) cfg.banLogChannelId = banLog.id;
     if (warnLog) cfg.warnLogChannelId = warnLog.id;
     if (softWarnLog) cfg.softWarnLogChannelId = softWarnLog.id;
+    cfg.updatedAt = new Date().toISOString();
     saveStore(store);
 
     const parts = [];
@@ -283,6 +292,7 @@ export async function execute(interaction) {
     else list.delete(user.id);
 
     cfg.allowedUserIds = [...list];
+    cfg.updatedAt = new Date().toISOString();
     saveStore(store);
 
     return interaction.reply({
@@ -303,6 +313,7 @@ export async function execute(interaction) {
     else list.delete(role.id);
 
     cfg.allowedRoleIds = [...list];
+    cfg.updatedAt = new Date().toISOString();
     saveStore(store);
 
     return interaction.reply({
@@ -316,6 +327,7 @@ export async function execute(interaction) {
 
   if (sub === 'disable') {
     cfg.aiChannelId = null;
+    cfg.updatedAt = new Date().toISOString();
     store.aiChannelId = null;
     saveStore(store);
 
@@ -327,7 +339,33 @@ export async function execute(interaction) {
 
   if (sub === 'clear' || sub === 'reset') {
     const historyKey = `${interaction.guildId}:${interaction.channelId}`;
-    interaction.client.ai?.clearHistory(historyKey);
+    const aiService = interaction.client?.ai;
+
+    if (aiService) {
+      if (typeof aiService.clearHistory === 'function') {
+        aiService.clearHistory(historyKey);
+      } else if (typeof aiService.resetHistory === 'function') {
+        aiService.resetHistory(historyKey);
+      } else if (aiService.histories instanceof Map) {
+        aiService.histories.delete(historyKey);
+        aiService.histories.delete(interaction.channelId);
+      }
+    }
+
+    let clearedStore = false;
+    for (const bucketKey of ['aiHistories', 'aiConversations']) {
+      const bucket = store[bucketKey];
+      if (!bucket || typeof bucket !== 'object') continue;
+      for (const key of [historyKey, interaction.channelId]) {
+        if (Object.prototype.hasOwnProperty.call(bucket, key)) {
+          delete bucket[key];
+          clearedStore = true;
+        }
+      }
+    }
+    if (clearedStore) {
+      saveStore(store);
+    }
 
     return interaction.reply({
       content: '🧹 تم مسح سجل المحادثة في هذا الروم.',
