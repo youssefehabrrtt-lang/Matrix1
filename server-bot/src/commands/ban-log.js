@@ -20,15 +20,35 @@ export const data = new SlashCommandBuilder()
   )
   .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers);
 
+function buildSafeDescription(lines, maxLength = 3900) {
+  const output = [];
+  let currentLength = 0;
+
+  for (const line of lines) {
+    const addition = output.length ? `\n\n${line}` : line;
+    if (currentLength + addition.length > maxLength) break;
+    output.push(line);
+    currentLength += addition.length;
+  }
+
+  return output.join('\n\n');
+}
+
 export async function execute(interaction) {
   const limit = interaction.options.getInteger('limit') || 10;
   const store = loadStore() || {};
+  const guildId = interaction.guildId;
+
   const logs = Array.isArray(store.aiModLogs)
-    ? store.aiModLogs.filter((entry) => entry.type === 'ban')
+    ? store.aiModLogs.filter(
+        (entry) =>
+          entry?.type === 'ban' &&
+          (!guildId || !entry.guildId || entry.guildId === guildId)
+      )
     : [];
 
-  const banLogChannelId = interaction.guild
-    ? getLogChannelId(store, interaction.guild.id, 'ban')
+  const banLogChannelId = guildId
+    ? getLogChannelId(store, guildId, 'ban')
     : null;
 
   if (!logs.length) {
@@ -43,22 +63,30 @@ export async function execute(interaction) {
     const date = entry.createdAt
       ? new Date(entry.createdAt).toLocaleString('ar-EG')
       : 'غير معروف';
+    const moderatorText = entry.moderatorId ? `<@${entry.moderatorId}>` : 'غير معروف';
+
     return [
       `**${idx + 1}.** <@${entry.targetId}> (${entry.targetTag || entry.targetId})`,
       `• **السبب:** ${entry.reason || 'غير محدد'}`,
-      `• **بواسطة:** <@${entry.moderatorId}> — \`${date}\``,
+      `• **بواسطة:** ${moderatorText} — \`${date}\``,
     ].join('\n');
   });
+
+  const description = buildSafeDescription(lines);
+  if (banLogChannelId) {
+    lines.length && null;
+  }
 
   const embed = new EmbedBuilder()
     .setColor(0xed4245)
     .setTitle('🔨 سجل عمليات البان')
-    .setDescription(lines.join('\n\n').slice(0, 4000))
+    .setDescription(
+      banLogChannelId
+        ? `${description}\n\n📌 **روم اللوج المربوط:** <#${banLogChannelId}>`
+        : description
+    )
+    .setFooter({ text: `المعروض: ${recent.length} من أصل ${logs.length}` })
     .setTimestamp();
-
-  if (banLogChannelId) {
-    embed.setFooter({ text: `روم لوج البان المربوطة: #${banLogChannelId}` });
-  }
 
   return interaction.reply({
     embeds: [embed],
