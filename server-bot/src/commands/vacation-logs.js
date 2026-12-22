@@ -7,6 +7,8 @@ import {
 } from 'discord.js';
 import { loadStore } from '../services/store.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 function getUpperMgmtRoleId(guildId, store) {
   const envRoleId =
     process.env.UPPER_MANAGEMENT_ROLE_ID ||
@@ -36,6 +38,23 @@ function formatVacStatus(status) {
   return 'قيد نظر الإدارة العليا ⏳';
 }
 
+function buildSafePreview(lines, maxLength = 3750) {
+  const output = [];
+  let current = 0;
+
+  for (const line of lines.slice(0, 15)) {
+    const addition = output.length ? `\n${line}` : line;
+    if (current + addition.length > maxLength) {
+      output.push('... (راجع الملف المرفق لكامل اللوج)');
+      break;
+    }
+    output.push(line);
+    current += addition.length;
+  }
+
+  return output.join('\n');
+}
+
 export const data = new SlashCommandBuilder()
   .setName('vacation-logs')
   .setDescription('عرض سجل لوج الإجازات للإدارة العليا')
@@ -51,7 +70,11 @@ export async function execute(interaction) {
     });
   }
 
-  const vacations = Array.isArray(store.vacations) ? store.vacations : [];
+  const guildId = interaction.guildId;
+  const allVacations = Array.isArray(store.vacations) ? store.vacations : [];
+  const vacations = guildId
+    ? allVacations.filter((v) => !v?.guildId || v.guildId === guildId)
+    : allVacations;
 
   if (!vacations.length) {
     return interaction.reply({
@@ -86,24 +109,19 @@ export async function execute(interaction) {
     name: 'vacation-logs.txt',
   });
 
-  const preview = lines.slice(0, 15).join('\n');
-  const description =
-    preview.length > 3800
-      ? `${preview.slice(0, 3780)}\n... (راجع الملف المرفق لكامل اللوج)`
-      : preview;
-
-  const cfg = store?.guildConfigs?.[interaction.guildId] || {};
+  const cfg = store?.guildConfigs?.[guildId] || {};
   const logChannelId = cfg.vacationLogChannelId || cfg.modLogChannelId || null;
+  const preview = buildSafePreview(lines);
+  const description = logChannelId
+    ? `${preview}\n\n📌 **روم اللوج المربوط:** <#${logChannelId}>`
+    : preview;
 
   const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
+    .setColor(PURPLE_ACCENT)
     .setTitle(`🏖️ لوج الإجازات — الإدارة العليا (${ordered.length})`)
     .setDescription(description)
+    .setFooter({ text: `الإجمالي: ${ordered.length}` })
     .setTimestamp();
-
-  if (logChannelId) {
-    embed.setFooter({ text: `روم اللوج المربوطة: #${logChannelId}` });
-  }
 
   return interaction.reply({
     embeds: [embed],
