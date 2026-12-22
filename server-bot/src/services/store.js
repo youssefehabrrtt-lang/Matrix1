@@ -8,33 +8,89 @@ const defaultData = {
   vacations: [],
   tickets: [],
   ticketCounter: 0,
-  antiRaid: { enabled: true, joinWindowMs: 10000, maxJoins: 6, recentJoins: [] },
+  guildConfigs: {},
+  voiceControl: {},
+  buildSnapshots: {},
+  softWarnings: {},
+  antiRaid: {
+    enabled: true,
+    joinWindowMs: 10000,
+    maxJoins: 6,
+    recentJoins: [],
+  },
 };
+
+function writeJsonAtomic(targetPath, payload) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+  fs.renameSync(tmpPath, targetPath);
+}
 
 export function loadStore() {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+
   if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, JSON.stringify(defaultData, null, 2));
+    const initial = structuredClone(defaultData);
+    writeJsonAtomic(filePath, initial);
+    return initial;
   }
 
-  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  let parsed = {};
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    parsed = raw.trim() ? JSON.parse(raw) : {};
+  } catch (err) {
+    const backupPath = `${filePath}.corrupt.${Date.now()}.bak`;
+    try {
+      fs.copyFileSync(filePath, backupPath);
+    } catch {
+      // تجاهل فشل النسخ الاحتياطي
+    }
+    console.warn('[STORE PARSE WARN] Recovered with defaults:', err?.message || err);
+    parsed = {};
+  }
+
   return {
     ...defaultData,
-    ...parsed,
-    shifts: parsed.shifts ?? {},
-    vacations: Array.isArray(parsed.vacations) ? parsed.vacations : [],
-    tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
-    ticketCounter: Number.isInteger(parsed.ticketCounter) ? parsed.ticketCounter : 0,
+    ...(parsed && typeof parsed === 'object' ? parsed : {}),
+    shifts: parsed?.shifts && typeof parsed.shifts === 'object' ? parsed.shifts : {},
+    vacations: Array.isArray(parsed?.vacations) ? parsed.vacations : [],
+    tickets: Array.isArray(parsed?.tickets) ? parsed.tickets : [],
+    ticketCounter: Number.isInteger(parsed?.ticketCounter)
+      ? parsed.ticketCounter
+      : Number(parsed?.ticketCounter) || 0,
+    guildConfigs:
+      parsed?.guildConfigs && typeof parsed.guildConfigs === 'object'
+        ? parsed.guildConfigs
+        : {},
+    voiceControl:
+      parsed?.voiceControl && typeof parsed.voiceControl === 'object'
+        ? parsed.voiceControl
+        : {},
+    buildSnapshots:
+      parsed?.buildSnapshots && typeof parsed.buildSnapshots === 'object'
+        ? parsed.buildSnapshots
+        : {},
+    softWarnings:
+      parsed?.softWarnings && typeof parsed.softWarnings === 'object'
+        ? parsed.softWarnings
+        : {},
     antiRaid: {
       ...defaultData.antiRaid,
-      ...(parsed.antiRaid ?? {}),
+      ...(parsed?.antiRaid && typeof parsed.antiRaid === 'object' ? parsed.antiRaid : {}),
+      recentJoins: Array.isArray(parsed?.antiRaid?.recentJoins)
+        ? parsed.antiRaid.recentJoins
+        : [],
     },
   };
 }
 
 export function saveStore(data) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+  const safeData = data && typeof data === 'object' ? data : structuredClone(defaultData);
+  writeJsonAtomic(filePath, safeData);
 }
 
 export function getNextTicketNumber() {
