@@ -1,10 +1,13 @@
 import { EmbedBuilder } from 'discord.js';
 import { loadStore } from './store.js';
 
+const FALLBACK_BANNER_URL =
+  'https://cdn.discordapp.com/attachments/1572375680455417999/1583531764377456792/Gemini_Generated_Image_995a0da61139a497.jpeg?ex=6b26ba61&is=6b2568e1&hm=7992f33fe480b0d2df700e0f93ff1aaa3a88b29929d504012128aef0733b4e62';
+
 const DEFAULT_BANNER_URL =
   process.env.POINTS_BANNER_URL ||
   process.env.BANNER_URL ||
-  'https://example.com/points-banner.png';
+  FALLBACK_BANNER_URL;
 
 const SOURCE_LABELS = {
   voice_hour: 'تواجد صوتي (ساعة كاملة)',
@@ -24,9 +27,8 @@ function getTopRoleLabel(member) {
   return `${role} (\`${role.name}\`)`;
 }
 
-function resolveGuildAndChannel(client, guild, logChannelId) {
+function resolveGuildAndChannel(client, guild, logChannelId, store) {
   if (guild) {
-    const store = loadStore() || {};
     const cfg = store?.guildConfigs?.[guild.id] || {};
     const resolvedId =
       logChannelId ||
@@ -60,12 +62,15 @@ export async function sendPointsLog({
   reason,
   extraLines = [],
 }) {
-  if (!client || !userId || !earned) return;
+  const numericEarned = Number(earned);
+  if (!client || !userId || !Number.isFinite(numericEarned) || numericEarned === 0) return;
 
+  const store = loadStore() || {};
   const { guild: resolvedGuild, channelId } = resolveGuildAndChannel(
     client,
     guild,
-    logChannelId
+    logChannelId,
+    store
   );
   if (!channelId) return;
 
@@ -89,13 +94,14 @@ export async function sendPointsLog({
   const avatarUrl =
     targetUser?.displayAvatarURL?.({ extension: 'png', size: 256 }) || null;
 
-  const numericEarned = Number(earned);
   const sign = numericEarned > 0 ? `+${numericEarned}` : `${numericEarned}`;
   const sourceLabel = SOURCE_LABELS[source] || 'نقاط';
 
   const actorLine = actorId
     ? `**الإداري / المصدر:** <@${actorId}> — رتبته: ${getTopRoleLabel(actorMember)}`
     : '**الإداري / المصدر:** النظام التلقائي';
+
+  const cleanExtraLines = Array.isArray(extraLines) ? extraLines.filter(Boolean) : [];
 
   const embed = new EmbedBuilder()
     .setColor(numericEarned > 0 ? 0x2ecc71 : 0xe67e22)
@@ -107,9 +113,9 @@ export async function sendPointsLog({
         `**رتبة العضو:** ${getTopRoleLabel(targetMember)}`,
         actorLine,
         `**النقاط المضافة:** \`${sign}\``,
-        `**رصيدك الحالي:** **${balance}** نقطة`,
-        `**السبب:** ${reason}`,
-        ...extraLines,
+        `**رصيدك الحالي:** **${balance ?? 0}** نقطة`,
+        `**السبب:** ${reason || 'غير محدد'}`,
+        ...cleanExtraLines,
       ].join('\n')
     )
     .setTimestamp();
@@ -123,12 +129,10 @@ export async function sendPointsLog({
   }
 
   const bannerUrl =
-    targetGuild &&
-    loadStore()?.guildConfigs?.[targetGuild.id]?.pointsBannerUrl
-      ? loadStore().guildConfigs[targetGuild.id].pointsBannerUrl
-      : DEFAULT_BANNER_URL;
+    (targetGuild && store?.guildConfigs?.[targetGuild.id]?.pointsBannerUrl) ||
+    DEFAULT_BANNER_URL;
 
   if (bannerUrl) embed.setImage(bannerUrl);
 
-  await channel.send({ content: `<@${userId}>`, embeds: [embed] });
+  await channel.send({ content: `<@${userId}>`, embeds: [embed] }).catch(() => null);
 }
