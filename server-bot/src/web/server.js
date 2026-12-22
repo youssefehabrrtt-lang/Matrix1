@@ -106,7 +106,9 @@ export function startWebServer({ client } = {}) {
     const msgs = Array.isArray(ticket.messages) ? ticket.messages : [];
     const messagesHtml = msgs
       .map((m) => {
-        const time = m.timestamp ? new Date(m.timestamp).toLocaleString('ar-EG') : '';
+        const time = m.timestamp
+          ? new Date(m.timestamp).toLocaleString('ar-EG')
+          : '';
         const isStaff =
           ticket.claimedBy && String(m.authorId) === String(ticket.claimedBy);
         const isOwner =
