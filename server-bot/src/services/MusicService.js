@@ -9,6 +9,8 @@ import {
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import play from 'play-dl';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 export class MusicService {
   constructor() {
     this.queues = new Map(); // guildId -> state
@@ -29,11 +31,11 @@ export class MusicService {
   }
 
   buildNowPlayingEmbed(track, state) {
-    return new EmbedBuilder()
-      .setColor(0x5865f2)
+    const embed = new EmbedBuilder()
+      .setColor(PURPLE_ACCENT)
       .setDescription(
         [
-          `# 🎵 يتم التشغيل الآن`,
+          '# 🎵 يتم التشغيل الآن',
           `## ${track.title}`,
           `- **المدة:** ${track.duration || 'غير معروف'}`,
           `- **التكرار:** ${state.loop ? 'مفعّل 🔁' : 'مغلق'}`,
@@ -41,9 +43,16 @@ export class MusicService {
         ].join('\n')
       )
       .setThumbnail(track.thumbnail || null);
+
+    if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+    return embed;
   }
 
   async playTrack(guild, voiceChannel, textChannel, query, requestedBy) {
+    if (!guild || !voiceChannel) {
+      throw new Error('بيانات الغرفة الصوتية غير مكتملة.');
+    }
+
     let state = this.queues.get(guild.id);
     if (!state) {
       const connection = joinVoiceChannel({
@@ -63,13 +72,33 @@ export class MusicService {
         tracks: [],
         loop: false,
         paused: false,
+        stopping: false,
+        skipping: false,
         resource: null,
         volume: 0.7,
       };
       this.queues.set(guild.id, state);
 
       player.on(AudioPlayerStatus.Idle, () => {
-        if (!state.loop) state.tracks.shift();
+        if (state.stopping) return;
+        if (state.skipping) {
+          state.skipping = false;
+          state.tracks.shift();
+        } else if (!state.loop) {
+          state.tracks.shift();
+        }
+
+        if (state.tracks.length > 0) {
+          this._startCurrent(state).catch(() => null);
+        } else {
+          this.stop(guild.id);
+        }
+      });
+
+      player.on('error', (err) => {
+        console.warn(`[MUSIC PLAYER ERROR] ${guild.id}:`, err?.message || err);
+        if (state.stopping) return;
+        state.tracks.shift();
         if (state.tracks.length > 0) {
           this._startCurrent(state).catch(() => null);
         } else {
@@ -78,6 +107,7 @@ export class MusicService {
       });
 
       connection.on(VoiceConnectionStatus.Disconnected, async () => {
+        if (state.stopping) return;
         try {
           await Promise.race([
             entersState(connection, VoiceConnectionStatus.Signalling, 5000),
@@ -91,7 +121,7 @@ export class MusicService {
 
     state.textChannel = textChannel;
     const results = await play.search(query, { limit: 1 });
-    if (!results.length) throw new Error('لم يتم العثور على نتيجة.');
+    if (!results?.length) throw new Error('لم يتم العثور على نتيجة.');
 
     const item = results[0];
     const track = {
@@ -113,46 +143,60 @@ export class MusicService {
 
   async _startCurrent(state) {
     const track = state.tracks[0];
-    if (!track) return;
+    if (!track || state.stopping) return;
 
-    const stream = await play.stream(track.url);
-    const resource = createAudioResource(stream.stream, {
-      inputType: stream.type,
-      inlineVolume: true,
-    });
-    resource.volume?.setVolume(state.volume);
-    state.resource = resource;
-    state.paused = false;
-    state.player.play(resource);
+    try {
+      const stream = await play.stream(track.url);
+      if (state.stopping) return;
 
-    if (state.textChannel?.isTextBased()) {
-      await state.textChannel
-        .send({
-          embeds: [this.buildNowPlayingEmbed(track, state)],
-          components: [this.buildControlsRow()],
-        })
-        .catch(() => null);
+      const resource = createAudioResource(stream.stream, {
+        inputType: stream.type,
+        inlineVolume: true,
+      });
+      resource.volume?.setVolume(state.volume);
+      state.resource = resource;
+      state.paused = false;
+      state.player.play(resource);
+
+      if (state.textChannel?.isTextBased()) {
+        await state.textChannel
+          .send({
+            embeds: [this.buildNowPlayingEmbed(track, state)],
+            components: [this.buildControlsRow()],
+          })
+          .catch(() => null);
+      }
+    } catch (err) {
+      console.warn(`[MUSIC STREAM ERROR] ${state.guildId}:`, err?.message || err);
+      state.tracks.shift();
+      if (state.tracks.length > 0 && !state.stopping) {
+        await this._startCurrent(state).catch(() => null);
+      } else {
+        this.stop(state.guildId);
+      }
     }
   }
 
   togglePause(guildId) {
     const state = this.queues.get(guildId);
     if (!state) return null;
-    if (state.paused) {
+
+    if (state.player.state.status === AudioPlayerStatus.Paused || state.paused) {
       state.player.unpause();
       state.paused = false;
       return 'resumed';
-    } else {
-      state.player.pause();
-      state.paused = true;
-      return 'paused';
     }
+
+    state.player.pause();
+    state.paused = true;
+    return 'paused';
   }
 
   skip(guildId) {
     const state = this.queues.get(guildId);
-    if (!state) return false;
+    if (!state || state.stopping) return false;
     state.loop = false;
+    state.skipping = true;
     state.player.stop();
     return true;
   }
@@ -167,7 +211,7 @@ export class MusicService {
   setVolume(guildId, percent) {
     const state = this.queues.get(guildId);
     if (!state) return null;
-    const vol = Math.min(200, Math.max(0, percent)) / 100;
+    const vol = Math.min(200, Math.max(0, Number(percent) || 0)) / 100;
     state.volume = vol;
     state.resource?.volume?.setVolume(vol);
     return Math.round(vol * 100);
@@ -176,10 +220,22 @@ export class MusicService {
   stop(guildId) {
     const state = this.queues.get(guildId);
     if (!state) return false;
+    state.stopping = true;
     state.tracks = [];
-    state.player.stop();
-    state.connection.destroy();
+    state.resource = null;
     this.queues.delete(guildId);
+    try {
+      state.player.stop(true);
+    } catch {
+      // تجاهل خطأ الإيقاف
+    }
+    try {
+      if (state.connection.state.status !== VoiceConnectionStatus.Destroyed) {
+        state.connection.destroy();
+      }
+    } catch {
+      // تجاهل خطأ التدمير
+    }
     return true;
   }
 }
