@@ -1017,105 +1017,76 @@ export async function handleComponent(interaction) {
         ...(updatedRecord || {}),
         id: transcriptId,
         channelId: interaction.channelId,
-        status: 'closed',
-        closedBy: interaction.user.id,
-        closedByTag: interaction.user.tag,
-        closedAt: new Date().toISOString(),
+        savedAt: new Date().toISOString(),
       };
       saveStore(freshStore);
-
-      const staffUser = staffIdForRating
-        ? await interaction.client.users.fetch(staffIdForRating).catch(() => null)
-        : null;
-      const staffAvatarUrl =
-        staffUser?.displayAvatarURL?.({ extension: 'png', size: 256 }) || null;
 
       const transcriptChannelId = getTranscriptChannelId(interaction.guildId);
       const transcriptUrl = buildTicketTranscriptUrl(updatedRecord, transcriptId);
 
       if (transcriptChannelId) {
-        const transcriptChannel =
-          interaction.guild.channels.cache.get(transcriptChannelId) ||
-          (await interaction.guild.channels.fetch(transcriptChannelId).catch(() => null));
-
+        const transcriptChannel = interaction.guild.channels.cache.get(transcriptChannelId);
         if (transcriptChannel?.isTextBased()) {
-          const transcriptEmbed = new EmbedBuilder()
-            .setColor(0x5865f2)
-            .setTitle(`📁 سجل التذكرة #${updatedRecord?.number ?? interaction.channel.name}`)
+          const closeEmbed = new EmbedBuilder()
+            .setColor(0x2ecc71)
+            .setTitle(`💾 تم إغلاق وحفظ سجل التذكرة #${transcriptId}`)
             .setDescription(
               [
                 `**القسم:** ${updatedRecord?.typeLabel ?? 'تذكرة'}`,
                 `**صاحب التذكرة:** ${updatedRecord?.ownerId ? `<@${updatedRecord.ownerId}>` : 'غير معروف'}`,
                 `**المستلم:** ${staffIdForRating ? `<@${staffIdForRating}>` : 'لم تُستلم'}`,
                 `**أُغلقت بواسطة:** <@${interaction.user.id}>`,
-                `**عدد الرسائل:** ${Array.isArray(updatedRecord?.messages) ? updatedRecord.messages.length : 0}`,
-              ].join('\n')
+                transcriptUrl ? `🔗 [فتح السجل أونلاين](${transcriptUrl})` : null,
+              ]
+                .filter(Boolean)
+                .join('\n')
             )
             .setTimestamp();
 
-          if (staffAvatarUrl) {
-            transcriptEmbed.setThumbnail(staffAvatarUrl);
-            transcriptEmbed.setAuthor({
-              name: `المستلم: ${staffUser?.tag || staffUser?.username || staffIdForRating}`,
-              iconURL: staffAvatarUrl,
-            });
-          }
-
-          const components = [];
-          if (transcriptUrl) {
-            components.push(
-              new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                  .setLabel('Open Ticket')
-                  .setStyle(ButtonStyle.Link)
-                  .setURL(transcriptUrl)
-              )
-            );
-          }
-
           await transcriptChannel
+            .send({ embeds: [closeEmbed], files: [attachment] })
+            .catch(() => {});
+        }
+      }
+
+      if (updatedRecord?.ownerId) {
+        const ownerUser = await interaction.client.users
+          .fetch(updatedRecord.ownerId)
+          .catch(() => null);
+
+        if (ownerUser) {
+          const ratingEmbed = new EmbedBuilder()
+            .setColor(getPanelColor())
+            .setTitle(`⭐ قيّم تجربتك في التذكرة #${transcriptId}`)
+            .setDescription(
+              [
+                'تم إغلاق تذكرتك وحفظ سجلها.',
+                staffIdForRating ? `**المسؤول:** <@${staffIdForRating}>` : null,
+                'اختر تقييمك من **1 إلى 5** بالأسفل:',
+              ]
+                .filter(Boolean)
+                .join('\n')
+            )
+            .setImage(getRatingBannerUrl())
+            .setTimestamp();
+
+          await ownerUser
             .send({
-              embeds: [transcriptEmbed],
-              files: [attachment],
-              components,
+              embeds: [ratingEmbed],
+              components: buildRatingRows(interaction.guildId, transcriptId),
             })
             .catch(() => {});
         }
       }
 
-      if (updatedRecord?.ownerId && staffIdForRating) {
-        if (!updatedRecord.claimedBy) {
-          updateTicketRecord(interaction.channelId, { claimedBy: staffIdForRating });
-        }
-
-        const ticketKey = updatedRecord.number ?? interaction.channelId;
-        const ratingEmbed = new EmbedBuilder()
-          .setColor(getPanelColor())
-          .setTitle(`⭐ تقييم التذكرة #${ticketKey}`)
-          .setDescription(
-            [
-              `تم إغلاق التذكرة وحفظ السجل. يرجى تقييم خدمة المسؤول <@${staffIdForRating}>:`,
-              '',
-              '• **5⭐** أو **4⭐** ← **+1 نقطة شِفت**',
-              '• **3⭐** أو **2⭐** ← **+0.5 نقطة شِفت**',
-              '• **1⭐** ← **0 نقطة**',
-            ].join('\n')
-          )
-          .setImage(getRatingBannerUrl())
-          .setTimestamp();
-
-        await interaction.channel
-          .send({
-            content: `<@${updatedRecord.ownerId}>`,
-            embeds: [ratingEmbed],
-            components: buildRatingRows(interaction.guildId, ticketKey),
-          })
-          .catch(() => {});
-      }
-
       await interaction.editReply({
-        content: '✅ تم إغلاق التذكرة وحفظ السجل في تشانل سجل التذاكر.',
+        content: `✅ تم حفظ سجل التذكرة **#${transcriptId}** وإغلاقها.`,
+        files: [attachment],
       });
+
+      setTimeout(() => {
+        interaction.channel?.delete('إغلاق وحفظ سجل التذكرة').catch(() => {});
+      }, 2500);
       return;
     }
 
@@ -1130,17 +1101,14 @@ export async function handleComponent(interaction) {
         deletedAt: new Date().toISOString(),
       });
 
-      await replyEphemeral(interaction, '🔒 سيتم حذف التشانل خلال ثوانٍ...');
+      await replyEphemeral(interaction, '🔒 سيتم حذف هذا التشانل خلال لحظات...');
       setTimeout(() => {
-        interaction.channel.delete('إغلاق التذكرة وحذف التشانل').catch(() => {});
+        interaction.channel?.delete('حذف التذكرة نهائياً').catch(() => {});
       }, 1500);
+      return;
     }
   } catch (err) {
     console.error('[TICKET COMPONENT ERROR]:', err);
-    if (interaction.isRepliable()) {
-      await replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ الإجراء: ${err.message}`).catch(
-        () => {}
-      );
-    }
+    return replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ العملية: ${err.message}`);
   }
 }
