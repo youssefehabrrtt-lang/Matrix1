@@ -37,7 +37,7 @@ function parseUserIds(input) {
       String(input || '')
         .split(/[\s,،\n]+/)
         .map((v) => v.replace(/[<@!>]/g, '').trim())
-        .filter((v) => /^\d{15,22}\$/.test(v))
+        .filter((v) => /^\d{15,22}$/.test(v))
     ),
   ];
 }
@@ -430,3 +430,339 @@ export function startWebServer({ client } = {}) {
         .filter((c) => c.type === ChannelType.GuildText && c.viewable)
         .map((c) => ({ id: c.id, name: c.name, category: c.parent?.name || '' }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+
+      if (guild.members.cache.size < 200) {
+        await guild.members.fetch({ time: 5000 }).catch(() => {});
+      }
+
+      const members = guild.members.cache
+        .filter((m) => !m.user.bot)
+        .map((m) => ({
+          id: m.id,
+          tag: m.user.tag,
+          displayName: m.displayName,
+        }))
+        .slice(0, 300);
+
+      return res.json({
+        ok: true,
+        botTag: client.user.tag,
+        guild: { id: guild.id, name: guild.name },
+        channels,
+        members,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/guild-management', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const roles = guild.roles.cache
+        .filter((r) => r.id !== guild.id)
+        .sort((a, b) => b.position - a.position)
+        .map((r) => ({ id: r.id, name: r.name, color: r.hexColor, managed: r.managed }));
+
+      const channels = guild.channels.cache.map((c) => ({
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        parentId: c.parentId || null,
+      }));
+
+      const store = loadStore() || {};
+      const config = store.guildConfigs?.[guild.id] || {};
+
+      return res.json({
+        ok: true,
+        guild: { id: guild.id, name: guild.name },
+        roles,
+        channels,
+        config,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/channels/create', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { name, type = ChannelType.GuildText, parentId } = req.body || {};
+      if (!String(name || '').trim()) {
+        return res.status(400).json({ ok: false, error: 'Channel name is required' });
+      }
+
+      const channel = await guild.channels.create({
+        name: String(name).trim(),
+        type: Number(type),
+        parent: parentId || undefined,
+      });
+
+      return res.json({ ok: true, channel: { id: channel.id, name: channel.name } });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.delete('/api/channels/:channelId', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const channel = await guild.channels.fetch(req.params.channelId).catch(() => null);
+      if (!channel) {
+        return res.status(404).json({ ok: false, error: 'Channel not found' });
+      }
+
+      await channel.delete('Dashboard delete action');
+      return res.json({ ok: true, deletedId: channel.id });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/roles/toggle', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { userId, roleId, action = 'add' } = req.body || {};
+      const member = await guild.members.fetch(String(userId || '')).catch(() => null);
+      const role = guild.roles.cache.get(String(roleId || ''));
+      if (!member || !role) {
+        return res.status(404).json({ ok: false, error: 'Member or role not found' });
+      }
+
+      if (action === 'remove') {
+        await member.roles.remove(role, 'Dashboard role remove');
+      } else {
+        await member.roles.add(role, 'Dashboard role add');
+      }
+
+      return res.json({ ok: true, userId: member.id, roleId: role.id, action });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/moderation', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const { action, userId, reason = 'Dashboard moderation', minutes = 10 } = req.body || {};
+      if (!userId) {
+        return res.status(400).json({ ok: false, error: 'userId is required' });
+      }
+
+      if (action === 'ban') {
+        await guild.members.ban(String(userId), { reason });
+      } else if (action === 'kick') {
+        const member = await guild.members.fetch(String(userId));
+        await member.kick(reason);
+      } else if (action === 'timeout') {
+        const member = await guild.members.fetch(String(userId));
+        const ms = Math.max(1, Number(minutes) || 10) * 60 * 1000;
+        await member.timeout(ms, reason);
+      } else {
+        return res.status(400).json({ ok: false, error: 'Unsupported moderation action' });
+      }
+
+      return res.json({ ok: true, action, userId });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/guild-config', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+      const guild = resolveGuild(req);
+      if (!guild) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const allowedKeys = [
+        'pointsLogChannelId',
+        'banLogChannelId',
+        'warnLogChannelId',
+        'softWarnLogChannelId',
+        'modLogChannelId',
+        'aiChannelId',
+      ];
+
+      const store = loadStore() || {};
+      store.guildConfigs ??= {};
+      const current = store.guildConfigs[guild.id] || {};
+      for (const key of allowedKeys) {
+        if (key in body) {
+          current[key] = body[key] || null;
+        }
+      }
+      current.updatedAt = new Date().toISOString();
+      store.guildConfigs[guild.id] = current;
+      saveStore(store);
+
+      return res.json({ ok: true, config: current });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/send-channel', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+
+      const { channelId, content, embedTitle, embedColor } = req.body || {};
+      const trimmed = String(content || '').trim();
+      if (!channelId || !trimmed) {
+        return res.status(400).json({ ok: false, error: 'channelId and content are required' });
+      }
+
+      const channel = await client.channels.fetch(channelId).catch(() => null);
+      if (!channel?.isTextBased?.()) {
+        return res.status(404).json({ ok: false, error: 'Text channel not found' });
+      }
+
+      const payload = embedTitle
+        ? {
+            embeds: [
+              new EmbedBuilder()
+                .setColor(
+                  Number.parseInt(String(embedColor || '8b5cf6').replace('#', ''), 16) ||
+                    PURPLE_ACCENT
+                )
+                .setTitle(String(embedTitle).slice(0, 256))
+                .setDescription(trimmed.slice(0, 4000))
+                .setTimestamp(),
+            ],
+          }
+        : { content: trimmed.slice(0, 2000) };
+
+      const sent = await channel.send(payload);
+
+      const store = loadStore() || {};
+      store.webBroadcasts ??= [];
+      store.webBroadcasts.unshift({
+        id: sent.id,
+        mode: 'channel',
+        channelId: channel.id,
+        channelName: channel.name || channel.id,
+        content: trimmed,
+        sentAt: new Date().toISOString(),
+      });
+      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
+      saveStore(store);
+
+      return res.json({ ok: true, messageId: sent.id });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/send-dm', async (req, res) => {
+    try {
+      if (!client?.isReady?.()) {
+        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
+      }
+
+      const { targets, content, asEmbed } = req.body || {};
+      const trimmed = String(content || '').trim();
+      const userIds = parseUserIds(targets);
+
+      if (!userIds.length || !trimmed) {
+        return res.status(400).json({ ok: false, error: 'At least one valid user ID and content are required' });
+      }
+
+      const results = [];
+      for (const userId of userIds) {
+        try {
+          const user = await client.users.fetch(userId);
+          const payload = asEmbed
+            ? {
+                embeds: [
+                  new EmbedBuilder()
+                    .setColor(PURPLE_ACCENT)
+                    .setDescription(trimmed.slice(0, 4000))
+                    .setTimestamp(),
+                ],
+              }
+            : { content: trimmed.slice(0, 2000) };
+
+          await user.send(payload);
+          results.push({ userId, tag: user.tag, ok: true });
+        } catch (err) {
+          results.push({ userId, ok: false, error: err.message });
+        }
+      }
+
+      const store = loadStore() || {};
+      store.webBroadcasts ??= [];
+      store.webBroadcasts.unshift({
+        id: `${Date.now()}`,
+        mode: 'dm',
+        targets: results,
+        content: trimmed,
+        sentAt: new Date().toISOString(),
+      });
+      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
+      saveStore(store);
+
+      return res.json({
+        ok: true,
+        sentCount: results.filter((r) => r.ok).length,
+        failedCount: results.filter((r) => !r.ok).length,
+        results,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/history', (req, res) => {
+    const store = loadStore() || {};
+    return res.json({ ok: true, items: (store.webBroadcasts || []).slice(0, 30) });
+  });
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`[WEB PANEL] Running on http://localhost:${port}`);
+  });
+
+  return app;
+}
