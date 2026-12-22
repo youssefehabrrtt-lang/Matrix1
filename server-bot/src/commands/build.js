@@ -11,7 +11,6 @@ import {
 import { SERVER_STRUCTURE } from '../config/structure.js';
 import { loadStore, saveStore } from '../services/store.js';
 import * as vacationCmd from './vacation.js';
-import { publishShiftPanel } from './shift.js';
 
 const PURPLE_ACCENT = 0x8b5cf6;
 const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
@@ -27,7 +26,7 @@ const RULES_EMBED_TEXT = [
   '',
   '# 3. الالتزام بفتح تيكيت للمشاكل والطلبات وعدم إزعاج الإدارة في الخاص.',
   '',
-  '# 4. في الشِفتات والرومات الصوتية: يُمنع التلاعب أو استغلال النقاط.',
+  '# 4. في الرومات الصوتية: يُمنع التلاعب أو الإزعاج أو استغلال الصلاحيات.',
   '',
   '# 5. القرار الإداري يُنفذ أولاً، والاعتراض يكون عبر القنوات الرسمية.',
 ].join('\n');
@@ -101,15 +100,14 @@ const ROLES_CONFIG = [
   },
 ];
 
-// مساعد موحد لقراءة روم اللوج الصحيح في ban / warn / softwarn / shift / points / ticket
+// مساعد موحد لقراءة روم اللوج الصحيح في ban / warn / softwarn / points / ticket
 export function getLogChannelId(store, guildId, type) {
   const cfg = store?.guildConfigs?.[guildId] || {};
   const map = {
     ban: cfg.banLogChannelId || store?.banLogChannelId,
     warn: cfg.warnLogChannelId || store?.warnLogChannelId,
     softwarn: cfg.softWarnLogChannelId || store?.softWarnLogChannelId,
-    points: cfg.pointsLogChannelId || cfg.shiftLogChannelId || store?.pointsLogChannelId,
-    shift: cfg.shiftLogChannelId || cfg.pointsLogChannelId,
+    points: cfg.pointsLogChannelId || store?.pointsLogChannelId,
     ticket: cfg.ticketLogChannelId || store?.ticketLogChannelId,
     ticketTranscript: cfg.ticketTranscriptChannelId || store?.ticketTranscriptChannelId,
     mod: cfg.modLogChannelId || store?.modLogChannelId,
@@ -124,7 +122,7 @@ export const data = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName('run')
-      .setDescription('بناء السيرفر والرولات ونشر القواعد واللوحات (بدون تذاكر)')
+      .setDescription('بناء السيرفر والرولات ونشر القواعد واللوحات (بدون تذاكر أو شِفت)')
       .addBooleanOption((opt) =>
         opt
           .setName('include_rules')
@@ -166,10 +164,6 @@ function matchChannelRole(channelName, detected) {
   if (!detected.vacationChannelId && (n.includes('vacation') || n.includes('اجاز') || n.includes('إجاز'))) {
     detected.vacationChannelId = channelName;
     return 'vacation';
-  }
-  if (!detected.shiftChannelId && (n.includes('shift') || n.includes('شفت') || n.includes('دوام'))) {
-    detected.shiftChannelId = channelName;
-    return 'shift';
   }
   if (!detected.aiChannelId && (n.includes('ai') || n.includes('ذكاء'))) {
     detected.aiChannelId = channelName;
@@ -285,6 +279,8 @@ async function applyStaffCategoryPermissions(guild, category, roleIds) {
         PermissionFlagsBits.ViewChannel,
         PermissionFlagsBits.ReadMessageHistory,
         PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.Connect,
+        PermissionFlagsBits.Speak,
       ],
     })),
   ];
@@ -503,9 +499,6 @@ export async function execute(interaction) {
     vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
     ticketLogChannelId: resolvedTicketLogId,
     ticketTranscriptChannelId: resolvedTicketTranscriptId,
-    shiftChannelId: channelsByRole.shift?.id || prevCfg.shiftChannelId || null,
-    shiftLogChannelId:
-      channelsByRole.pointsLog?.id || prevCfg.shiftLogChannelId || null,
     aiChannelId: channelsByRole.ai?.id || prevCfg.aiChannelId || null,
     pointsLogChannelId: channelsByRole.pointsLog?.id || prevCfg.pointsLogChannelId || null,
     banLogChannelId: channelsByRole.banLog?.id || prevCfg.banLogChannelId || null,
@@ -524,15 +517,9 @@ export async function execute(interaction) {
   store.buildSnapshots[guild.id] = snapshot;
   saveStore(store);
 
-  // 4. نشر القواعد واللوحات تلقائياً (بدون تذاكر)
+  // 4. نشر القواعد واللوحات تلقائياً (بدون تذاكر أو شِفت)
   if (includeRules && channelsByRole.rules) await publishRules(channelsByRole.rules);
   if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
-  if (channelsByRole.shift) {
-    await publishShiftPanel(channelsByRole.shift, {
-      guildId: guild.id,
-      logChannelId: channelsByRole.pointsLog?.id || null,
-    });
-  }
 
   const summaryLines = [
     '# تم بناء السيرفر والرولات',
@@ -543,9 +530,8 @@ export async function execute(interaction) {
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
     resolvedTicketLogId ? `• لوج التذاكر: <#${resolvedTicketLogId}>` : null,
     resolvedTicketTranscriptId ? `• سجل التذاكر: <#${resolvedTicketTranscriptId}>` : null,
-    channelsByRole.shift ? `• لوحة الشِفت: <#${channelsByRole.shift.id}>` : null,
     channelsByRole.ai ? `• الذكاء الاصطناعي: <#${channelsByRole.ai.id}>` : null,
-    channelsByRole.pointsLog ? `• لوج النقاط والشِفتات: <#${channelsByRole.pointsLog.id}>` : null,
+    channelsByRole.pointsLog ? `• لوج النقاط: <#${channelsByRole.pointsLog.id}>` : null,
     channelsByRole.banLog ? `• لوج البان: <#${channelsByRole.banLog.id}>` : null,
     channelsByRole.warnLog ? `• لوج التحذيرات: <#${channelsByRole.warnLog.id}>` : null,
     channelsByRole.softWarnLog
