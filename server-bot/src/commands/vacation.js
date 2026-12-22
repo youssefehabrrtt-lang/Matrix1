@@ -23,17 +23,19 @@ const DEFAULT_VACATION_BANNER =
   process.env.TICKET_BANNER_URL ||
   'https://cdn.discordapp.com/attachments/1572375680455417999/1583553694367219712/Gemini_Generated_Image_54b56726152f2fe1.jpeg?ex=6b26cecd&is=6b257d4d&hm=8226319e9cd8b540cc07a73bebf7cdf76f45809ba729d81a7bb3bf9bb74ed55f';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 function getVacationColor() {
   const raw =
     process.env.VACATION_PANEL_COLOR ||
     process.env.TICKET_PANEL_COLOR ||
-    '5865f2';
+    '8b5cf6';
   const cleaned = String(raw).replace(/^#/, '').trim();
   const parsed = Number.parseInt(cleaned, 16);
   if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 0xffffff) {
     return parsed;
   }
-  return 0x5865f2;
+  return PURPLE_ACCENT;
 }
 
 function getVacationLogChannelId(guildId) {
@@ -43,16 +45,21 @@ function getVacationLogChannelId(guildId) {
   ) {
     return String(process.env.VACATION_LOG_CHANNEL_ID).trim();
   }
-  const store = loadStore();
-  return store.vacationLogChannelId || store.guildConfigs?.[guildId]?.vacationLogChannelId || null;
+  const store = loadStore() || {};
+  return (
+    store.guildConfigs?.[guildId]?.vacationLogChannelId ||
+    store.vacationLogChannelId ||
+    null
+  );
 }
 
 function setVacationLogChannelId(guildId, channelId) {
-  const store = loadStore();
+  const store = loadStore() || {};
   store.vacationLogChannelId = channelId;
-  if (!store.guildConfigs) store.guildConfigs = {};
-  if (!store.guildConfigs[guildId]) store.guildConfigs[guildId] = {};
+  store.guildConfigs ??= {};
+  store.guildConfigs[guildId] ??= {};
   store.guildConfigs[guildId].vacationLogChannelId = channelId;
+  store.guildConfigs[guildId].updatedAt = new Date().toISOString();
   saveStore(store);
 }
 
@@ -160,6 +167,12 @@ export async function execute(interaction) {
   }
 
   if (sub === 'set-log') {
+    if (!interaction.guildId) {
+      return interaction.reply({
+        content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
     const logChannel = interaction.options.getChannel('channel', true);
     setVacationLogChannelId(interaction.guildId, logChannel.id);
     return interaction.reply({
@@ -227,10 +240,11 @@ export async function handleVacationComponent(interaction) {
     });
 
     const vacId = String(ticketNumber);
-    const store = loadStore();
-    if (!Array.isArray(store.vacations)) store.vacations = [];
+    const store = loadStore() || {};
+    store.vacations ??= [];
     store.vacations.push({
       id: vacId,
+      guildId: interaction.guildId,
       ticketNumber,
       channelId: ticketChannel.id,
       userId: interaction.user.id,
@@ -308,7 +322,9 @@ export async function handleVacationComponent(interaction) {
 
     const logChannelId = getVacationLogChannelId(interaction.guildId);
     if (logChannelId) {
-      const logChannel = interaction.guild.channels.cache.get(logChannelId);
+      const logChannel =
+        interaction.guild.channels.cache.get(logChannelId) ||
+        (await interaction.guild.channels.fetch(logChannelId).catch(() => null));
       if (logChannel?.isTextBased()) {
         const logEmbed = new EmbedBuilder()
           .setColor(getVacationColor())
