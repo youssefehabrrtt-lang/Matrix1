@@ -1,6 +1,8 @@
 import { SlashCommandBuilder, EmbedBuilder, MessageFlags } from 'discord.js';
 import { CHANNEL_NAMES } from '../config/structure.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 export const data = new SlashCommandBuilder()
   .setName('music')
   .setDescription('نظام الموسيقى (تشغيل، تخطي، إيقاف، صوت، قائمة)')
@@ -83,9 +85,11 @@ export async function execute(interaction) {
   }
 
   if (sub === 'skip') {
-    return interaction.reply(
-      music.skip(interaction.guildId) ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل حالي.'
-    );
+    const skipped = music.skip(interaction.guildId);
+    return interaction.reply({
+      content: skipped ? '⏭️ تم التخطي.' : '⚠️ لا يوجد تشغيل حالي.',
+      flags: skipped ? undefined : MessageFlags.Ephemeral,
+    });
   }
 
   if (sub === 'pause') {
@@ -139,17 +143,17 @@ export async function execute(interaction) {
     return interaction.reply({
       embeds: [
         new EmbedBuilder()
-          .setColor(0x5865f2)
+          .setColor(PURPLE_ACCENT)
           .setDescription(`# 📜 قائمة الموسيقى\n${list}`),
       ],
     });
   }
 
   if (sub === 'stop') {
-    return interaction.reply(
-      music.stop(interaction.guildId)
-        ? '⏹️ تم الإيقاف ومغادرة الروم.'
-        : '⚠️ البوت غير متصل.'
-    );
+    const stopped = music.stop(interaction.guildId);
+    return interaction.reply({
+      content: stopped ? '⏹️ تم الإيقاف ومغادرة الروم.' : '⚠️ البوت غير متصل.',
+      flags: stopped ? undefined : MessageFlags.Ephemeral,
+    });
   }
 }
