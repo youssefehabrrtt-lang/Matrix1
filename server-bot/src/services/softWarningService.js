@@ -2,7 +2,11 @@ import { EmbedBuilder } from 'discord.js';
 import { loadStore, saveStore } from './store.js';
 
 const DEFAULT_THRESHOLD = 3;
-const DEFAULT_BANNER_URL = process.env.SOFT_WARN_BANNER_URL || process.env.BANNER_URL || null;
+const SOFT_WARN_ACCENT = 0xf1c40f;
+
+function getBannerUrl() {
+  return process.env.SOFT_WARN_BANNER_URL || process.env.BANNER_URL || null;
+}
 
 export class SoftWarningService {
   constructor({ warningService = null, threshold = DEFAULT_THRESHOLD } = {}) {
@@ -11,7 +15,7 @@ export class SoftWarningService {
   }
 
   getLogChannelId(guildId) {
-    const store = loadStore();
+    const store = loadStore() || {};
     return (
       store?.guildConfigs?.[guildId]?.softWarnLogChannelId ||
       store?.guildConfigs?.[guildId]?.warnLogChannelId ||
@@ -22,12 +26,19 @@ export class SoftWarningService {
   }
 
   listWarnings(guildId, userId) {
-    const store = loadStore();
-    return (store.softWarnings?.[guildId]?.[userId] || []);
+    const store = loadStore() || {};
+    return store?.softWarnings?.[guildId]?.[userId] || [];
   }
 
-  async issueSoftWarning({ client, guild, targetUser, moderator, reason, threshold = this.threshold }) {
-    const store = loadStore();
+  async issueSoftWarning({
+    client,
+    guild,
+    targetUser,
+    moderator,
+    reason,
+    threshold = this.threshold,
+  }) {
+    const store = loadStore() || {};
     store.softWarnings ??= {};
     store.softWarnings[guild.id] ??= {};
     store.softWarnings[guild.id][targetUser.id] ??= [];
@@ -47,11 +58,11 @@ export class SoftWarningService {
     const count = list.length;
 
     const embed = new EmbedBuilder()
-      .setColor(0xf1c40f)
+      .setColor(SOFT_WARN_ACCENT)
       .setDescription(
         [
           '# ⚠️ إنذار خفيف (Soft Warn)',
-          `## القانون يطبق على الكل`,
+          '## القانون يطبق على الكل',
           `**العضو:** <@${targetUser.id}>`,
           `**بواسطة:** <@${moderator.id}>`,
           `**العدد الحالي:** ${count} / ${threshold}`,
@@ -60,7 +71,8 @@ export class SoftWarningService {
       )
       .setTimestamp();
 
-    if (DEFAULT_BANNER_URL) embed.setImage(DEFAULT_BANNER_URL);
+    const bannerUrl = getBannerUrl();
+    if (bannerUrl) embed.setImage(bannerUrl);
 
     // إرسال DM للعضو
     const dmSent = await targetUser
@@ -71,7 +83,9 @@ export class SoftWarningService {
     // إرسال اللوج في روم السوفت وورن
     const logChannelId = this.getLogChannelId(guild.id);
     if (logChannelId) {
-      const logCh = guild.channels.cache.get(logChannelId);
+      const logCh =
+        guild.channels.cache.get(logChannelId) ||
+        (await guild.channels.fetch(logChannelId).catch(() => null));
       if (logCh?.isTextBased()) {
         await logCh.send({ embeds: [embed] }).catch(() => {});
       }
@@ -80,28 +94,24 @@ export class SoftWarningService {
     // تصعيد تلقائي للتحذير الرسمي عند بلوغ الحد
     let escalated = false;
     if (count >= threshold) {
-      store.softWarnings[guild.id][targetUser.id] = [];
-      saveStore(store);
+      const freshStore = loadStore() || store;
+      freshStore.softWarnings ??= {};
+      freshStore.softWarnings[guild.id] ??= {};
+      freshStore.softWarnings[guild.id][targetUser.id] = [];
+      saveStore(freshStore);
       escalated = true;
 
-      if (this.warningService?.issueWarning) {
-        await this.warningService
+      const escalationReason = `تصعيد تلقائي بعد ${threshold} سوفت وورن — آخر سبب: ${entry.reason}`;
+      const warningSvc = this.warningService || client?.warnings;
+
+      if (warningSvc?.issueWarning) {
+        await warningSvc
           .issueWarning({
             client,
             guild,
             targetUser,
             moderator,
-            reason: `تصعيد تلقائي بعد ${threshold} سوفت وورن — آخر سبب: ${entry.reason}`,
-          })
-          .catch(() => {});
-      } else if (client?.warnings?.issueWarning) {
-        await client.warnings
-          .issueWarning({
-            client,
-            guild,
-            targetUser,
-            moderator,
-            reason: `تصعيد تلقائي بعد ${threshold} سوفت وورن — آخر سبب: ${entry.reason}`,
+            reason: escalationReason,
           })
           .catch(() => {});
       }
@@ -111,8 +121,8 @@ export class SoftWarningService {
   }
 
   clearWarnings(guildId, userId) {
-    const store = loadStore();
-    if (!store.softWarnings?.[guildId]?.[userId]) return 0;
+    const store = loadStore() || {};
+    if (!store?.softWarnings?.[guildId]?.[userId]) return 0;
     const removed = store.softWarnings[guildId][userId].length;
     delete store.softWarnings[guildId][userId];
     saveStore(store);
