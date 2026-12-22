@@ -11,9 +11,9 @@ import {
 import { SERVER_STRUCTURE } from '../config/structure.js';
 import { loadStore, saveStore } from '../services/store.js';
 import * as vacationCmd from './vacation.js';
-import * as ticketCmd from './ticket.js';
 import { publishShiftPanel } from './shift.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
 const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
 
 const RULES_EMBED_TEXT = [
@@ -124,7 +124,13 @@ export const data = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName('run')
-      .setDescription('بناء السيرفر والرولات ونشر القواعد واللوحات وحفظ سجل الإضافات')
+      .setDescription('بناء السيرفر والرولات ونشر القواعد واللوحات (بدون تذاكر)')
+      .addBooleanOption((opt) =>
+        opt
+          .setName('include_rules')
+          .setDescription('إرسال قوانين السيرفر بتنسيق بنفسجي (الافتراضي: نعم)')
+          .setRequired(false)
+      )
   )
   .addSubcommand((sub) =>
     sub
@@ -160,21 +166,6 @@ function matchChannelRole(channelName, detected) {
   if (!detected.vacationChannelId && (n.includes('vacation') || n.includes('اجاز') || n.includes('إجاز'))) {
     detected.vacationChannelId = channelName;
     return 'vacation';
-  }
-  if (
-    !detected.ticketChannelId &&
-    (n.includes('فتح-التذكرة') ||
-      n.includes('فتح-التذكره') ||
-      n.includes('ticket') ||
-      n.includes('تيكيت') ||
-      n.includes('دعم')) &&
-    !n.includes('log') &&
-    !n.includes('لوج') &&
-    !n.includes('سجل') &&
-    !n.includes('transcript')
-  ) {
-    detected.ticketChannelId = channelName;
-    return 'ticket';
   }
   if (!detected.shiftChannelId && (n.includes('shift') || n.includes('شفت') || n.includes('دوام'))) {
     detected.shiftChannelId = channelName;
@@ -225,6 +216,18 @@ function matchChannelRole(channelName, detected) {
   }
 
   return null;
+}
+
+function resolveChannelType(ch) {
+  if (typeof ch === 'object' && ch !== null) {
+    if (ch.type === ChannelType.GuildVoice || ch.type === 'voice') {
+      return ChannelType.GuildVoice;
+    }
+    if (ch.type === ChannelType.GuildStageVoice || ch.type === 'stage') {
+      return ChannelType.GuildStageVoice;
+    }
+  }
+  return ChannelType.GuildText;
 }
 
 async function getOrCreateCategory(guild, name) {
@@ -324,7 +327,9 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
 }
 
 async function publishRules(channel) {
-  const embed = new EmbedBuilder().setColor(0x2b2d31).setDescription(RULES_EMBED_TEXT);
+  const embed = new EmbedBuilder()
+    .setColor(PURPLE_ACCENT)
+    .setDescription(RULES_EMBED_TEXT);
   if (RULES_BANNER_URL) embed.setImage(RULES_BANNER_URL);
   await channel.send({ embeds: [embed] });
 }
@@ -339,7 +344,7 @@ async function publishVacationPanel(channel) {
   }
 
   const embed = new EmbedBuilder()
-    .setColor(0x3498db)
+    .setColor(PURPLE_ACCENT)
     .setDescription(
       [
         '# 🏖️ لوحة طلبات الإجازة',
@@ -360,37 +365,6 @@ async function publishVacationPanel(channel) {
   await channel.send({ embeds: [embed], components: [row] });
 }
 
-async function publishTicketPanel(channel) {
-  if (typeof ticketCmd.buildTicketPanel === 'function') {
-    const payload = await ticketCmd.buildTicketPanel();
-    if (payload && (payload.embeds?.length || payload.components?.length || payload.content)) {
-      await channel.send(payload);
-      return;
-    }
-  }
-
-  const embed = new EmbedBuilder()
-    .setColor(0x2ecc71)
-    .setDescription(
-      [
-        '# 🎫 فتح التذكرة',
-        '',
-        '## افتح تيكيت للدعم أو الاستفسارات',
-        'بعد حل المشكلة يمكنك تقييم الخدمة لتحديد نقاط الشِفت.',
-      ].join('\n')
-    );
-  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('ticket_open')
-      .setLabel('فتح تيكيت')
-      .setStyle(ButtonStyle.Success)
-  );
-
-  await channel.send({ embeds: [embed], components: [row] });
-}
-
 export async function execute(interaction) {
   const guild = interaction.guild;
   if (!guild) return;
@@ -399,6 +373,8 @@ export async function execute(interaction) {
   if (subcommand === 'unbuild') {
     return handleBuildUnbuild(interaction, guild);
   }
+
+  const includeRules = interaction.options.getBoolean('include_rules') ?? true;
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -432,7 +408,7 @@ export async function execute(interaction) {
     createdAt: new Date().toISOString(),
   };
 
-  // 1. بناء الكاتيجوريات والرومات
+  // 1. بناء الكاتيجوريات والرومات (مع دعم الغرف الصوتية الحقيقية)
   for (const cat of categories) {
     const categoryName = cat.category || cat.name;
     if (!categoryName) continue;
@@ -449,11 +425,11 @@ export async function execute(interaction) {
     for (const ch of cat.channels || cat.text || []) {
       const name = typeof ch === 'string' ? ch : ch.name;
       if (!name) continue;
-      const isVoice = typeof ch === 'object' && ch.type === 'voice';
+      const channelType = resolveChannelType(ch);
 
       const { channel, created } = await getOrCreateChannel(guild, {
         name,
-        type: isVoice ? ChannelType.GuildVoice : ChannelType.GuildText,
+        type: channelType,
         parentId: parent.id,
       });
       if (created) {
@@ -461,7 +437,7 @@ export async function execute(interaction) {
         if (!snapshot.channelIds.includes(channel.id)) snapshot.channelIds.push(channel.id);
       }
 
-      if (!isVoice) {
+      if (channelType === ChannelType.GuildText) {
         const role = matchChannelRole(name, detected);
         if (role) channelsByRole[role] = channel;
       }
@@ -525,7 +501,6 @@ export async function execute(interaction) {
     ...prevCfg,
     rulesChannelId: channelsByRole.rules?.id || prevCfg.rulesChannelId || null,
     vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
-    ticketChannelId: channelsByRole.ticket?.id || prevCfg.ticketChannelId || null,
     ticketLogChannelId: resolvedTicketLogId,
     ticketTranscriptChannelId: resolvedTicketTranscriptId,
     shiftChannelId: channelsByRole.shift?.id || prevCfg.shiftChannelId || null,
@@ -549,28 +524,23 @@ export async function execute(interaction) {
   store.buildSnapshots[guild.id] = snapshot;
   saveStore(store);
 
-  // 4. نشر القواعد واللوحات تلقائياً
-  if (channelsByRole.rules) await publishRules(channelsByRole.rules);
+  // 4. نشر القواعد واللوحات تلقائياً (بدون تذاكر)
+  if (includeRules && channelsByRole.rules) await publishRules(channelsByRole.rules);
   if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
-  if (channelsByRole.ticket) await publishTicketPanel(channelsByRole.ticket);
   if (channelsByRole.shift) {
     await publishShiftPanel(channelsByRole.shift, {
       guildId: guild.id,
       logChannelId: channelsByRole.pointsLog?.id || null,
     });
   }
-  if (resolvedTicketLogId && typeof ticketCmd.publishTicketControlPanel === 'function') {
-    await ticketCmd.publishTicketControlPanel(guild, resolvedTicketLogId).catch((err) => {
-      console.error('[BUILD TICKET CONTROL PANEL ERROR]:', err);
-    });
-  }
 
   const summaryLines = [
     '# تم بناء السيرفر والرولات',
     `## قنوات جديدة: ${createdChannels} | رولات جديدة: ${createdRoles} | إسناد: ${assignedCount}`,
-    channelsByRole.rules ? `• القواعد: <#${channelsByRole.rules.id}>` : null,
+    channelsByRole.rules
+      ? `• القواعد: <#${channelsByRole.rules.id}> (${includeRules ? 'تم النشر' : 'تم التخطي'})`
+      : null,
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
-    channelsByRole.ticket ? `• فتح التذكرة: <#${channelsByRole.ticket.id}>` : null,
     resolvedTicketLogId ? `• لوج التذاكر: <#${resolvedTicketLogId}>` : null,
     resolvedTicketTranscriptId ? `• سجل التذاكر: <#${resolvedTicketTranscriptId}>` : null,
     channelsByRole.shift ? `• لوحة الشِفت: <#${channelsByRole.shift.id}>` : null,
@@ -588,7 +558,7 @@ export async function execute(interaction) {
   ].filter(Boolean);
 
   const embed = new EmbedBuilder()
-    .setColor(0x2ecc71)
+    .setColor(PURPLE_ACCENT)
     .setDescription(summaryLines.join('\n'));
 
   if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
