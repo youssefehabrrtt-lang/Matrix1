@@ -1,7 +1,27 @@
+import { PermissionFlagsBits } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
 
-function isStaffTicketMessage(message, ticket) {
-  if (message.author.id === ticket.userId || message.author.id === ticket.ownerId) {
+function getConfiguredStaffRoleIds(store, guildId) {
+  const ids = new Set();
+  for (const key of [
+    'TICKET_STAFF_ROLE_ID',
+    'UPPER_MANAGEMENT_ROLE_ID',
+    'VACATION_APPROVER_ROLE_ID',
+  ]) {
+    const val = process.env[key];
+    if (val && String(val).trim()) ids.add(String(val).trim());
+  }
+
+  const roleIds = store?.guildConfigs?.[guildId]?.roleIds || {};
+  for (const name of ['Owner', 'Upper │ Management', 'MC │ Staff', 'Mod', 'Trainee Moderator']) {
+    if (roleIds[name]) ids.add(roleIds[name]);
+  }
+  return ids;
+}
+
+function isStaffTicketMessage(message, ticket, store) {
+  const ownerId = ticket.ownerId || ticket.userId;
+  if (ownerId && message.author.id === ownerId) {
     return false;
   }
 
@@ -9,14 +29,19 @@ function isStaffTicketMessage(message, ticket) {
   if (!member) return true;
 
   if (
-    member.permissions?.has?.('Administrator') ||
-    member.permissions?.has?.('ManageGuild') ||
-    member.permissions?.has?.('ManageChannels')
+    member.permissions?.has?.(PermissionFlagsBits.Administrator) ||
+    member.permissions?.has?.(PermissionFlagsBits.ManageGuild) ||
+    member.permissions?.has?.(PermissionFlagsBits.ManageChannels)
   ) {
     return true;
   }
 
-  const roleNames = member.roles?.cache?.map((r) => r.name.toLowerCase()) || [];
+  const configuredIds = getConfiguredStaffRoleIds(store, message.guildId);
+  if (configuredIds.size && member.roles?.cache?.some((r) => configuredIds.has(r.id))) {
+    return true;
+  }
+
+  const roleNames = member.roles?.cache?.map((r) => String(r.name || '').toLowerCase()) || [];
   return roleNames.some((n) =>
     ['support', 'staff', 'mod', 'moderator', 'admin', 'سبورت', 'دعم', 'إدارة'].some((k) =>
       n.includes(k)
@@ -26,9 +51,11 @@ function isStaffTicketMessage(message, ticket) {
 
 export async function handleTicketMessage(message) {
   try {
-    if (!message?.author || message.author.bot || !message.guild) return;
+    if (!message?.author || message.author.bot || !message.guild || !message.channel) {
+      return;
+    }
 
-    const channelName = message.channel?.name || '';
+    const channelName = String(message.channel.name || '');
     const isTicketChannel =
       channelName.startsWith('ticket-') ||
       channelName.startsWith('🎫ticket-') ||
@@ -49,22 +76,28 @@ export async function handleTicketMessage(message) {
       ticket.messages = [];
     }
 
+    if (ticket.messages.some((m) => m.id === message.id)) {
+      return;
+    }
+
     const attachmentsUrls = message.attachments?.size
-      ? [...message.attachments.values()].map((att) => att.url)
+      ? [...message.attachments.values()].map((att) => att.url).filter(Boolean)
       : [];
 
-    const contentText = message.content?.trim()
-      ? message.content.trim()
-      : attachmentsUrls.length
-        ? '[مرفق]'
-        : '[إيمبد / رسالة بدون نص]';
+    const contentText = message.partial
+      ? '[رسالة قديمة غير محفوظة في الكاش]'
+      : message.content?.trim()
+        ? message.content.trim()
+        : attachmentsUrls.length
+          ? '[مرفق]'
+          : '[إيمبد / رسالة بدون نص]';
 
     const nowIso = new Date().toISOString();
 
     ticket.messages.push({
       id: message.id,
       authorId: message.author.id,
-      authorTag: message.author.tag,
+      authorTag: message.author.tag || message.author.username || message.author.id,
       content: contentText,
       attachments: attachmentsUrls,
       timestamp: nowIso,
@@ -72,7 +105,7 @@ export async function handleTicketMessage(message) {
 
     ticket.lastMessageAt = nowIso;
 
-    if (isStaffTicketMessage(message, ticket)) {
+    if (isStaffTicketMessage(message, ticket, store)) {
       ticket.lastStaffId = message.author.id;
       ticket.assignedTo ??= message.author.id;
       ticket.staffParticipants = [
@@ -84,4 +117,8 @@ export async function handleTicketMessage(message) {
   } catch (err) {
     console.error('[TICKET MESSAGE LOG ERROR]:', err);
   }
+}
+
+export async function execute(message) {
+  await handleTicketMessage(message);
 }
