@@ -15,12 +15,17 @@ function isTransientError(err) {
   return (
     name.includes('Timeout') ||
     name.includes('Abort') ||
-    /429|503|unavailable|high demand|timed out|timeout|aborted|fetch failed|econnreset|etimedout|network/.test(msg)
+    /429|503|unavailable|high demand|timed out|timeout|aborted|fetch failed|econnreset|etimedout|network/.test(
+      msg
+    )
   );
 }
 
 function normalizeCacheKey(text, canModerate) {
-  return `${canModerate ? 'mod' : 'std'}:${String(text || '').trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  return `${canModerate ? 'mod' : 'std'}:${String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')}`;
 }
 
 export class AiService {
@@ -40,8 +45,16 @@ export class AiService {
     );
   }
 
+  hasFallbackConfig() {
+    return Boolean(
+      process.env.FALLBACK_API_KEY &&
+        process.env.FALLBACK_BASE_URL &&
+        process.env.FALLBACK_MODEL
+    );
+  }
+
   isConfigured() {
-    return Boolean(this.getApiKey() || process.env.FALLBACK_API_KEY);
+    return Boolean(this.getApiKey() || this.hasFallbackConfig());
   }
 
   _getClient() {
@@ -91,21 +104,21 @@ export class AiService {
   }
 
   async _generateGemini(ai, contents, systemInstruction) {
-    const payload = {
-      model: DEFAULT_MODEL,
-      contents,
-      config: {
-        systemInstruction,
-        maxOutputTokens: 450,
-      },
-    };
-
     let lastErr;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
       const startedAt = Date.now();
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
       try {
-        const response = await ai.models.generateContent(payload, {
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        const response = await ai.models.generateContent({
+          model: DEFAULT_MODEL,
+          contents,
+          config: {
+            systemInstruction,
+            maxOutputTokens: 450,
+            abortSignal: controller.signal,
+          },
         });
         console.log(`[AI TIMING gemini]: ${Date.now() - startedAt}ms (attempt ${attempt + 1})`);
         return String(response?.text || '').trim();
@@ -114,16 +127,19 @@ export class AiService {
         console.warn(`[AI GEMINI ATTEMPT ${attempt + 1} FAILED]:`, err?.status || err?.message);
         if (!isTransientError(err) || attempt === MAX_RETRIES) throw err;
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
     throw lastErr;
   }
 
   async _generateFallback(promptText, systemInstruction) {
+    if (!this.hasFallbackConfig()) return null;
+
     const apiKey = process.env.FALLBACK_API_KEY;
     const baseUrl = process.env.FALLBACK_BASE_URL;
     const model = process.env.FALLBACK_MODEL;
-    if (!apiKey || !baseUrl || !model) return null;
 
     const startedAt = Date.now();
     const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
@@ -155,9 +171,10 @@ export class AiService {
     const canModerate = Boolean(options.canModerate);
     const systemPrompt = this._buildSystemPrompt(canModerate);
     const history = this._getHistory(key);
+    const wasEmptyHistory = history.length === 0;
 
     const cacheKey = normalizeCacheKey(userMessage, canModerate);
-    const cached = history.length === 0 ? this._getCached(cacheKey) : null;
+    const cached = wasEmptyHistory ? this._getCached(cacheKey) : null;
     if (cached) {
       return { reply: cached, modAction: null };
     }
@@ -186,23 +203,25 @@ export class AiService {
     rawText = rawText || 'لم أتمكن من صياغة رد مناسب في هذه اللحظة.';
 
     let modAction = null;
+    const actionMatch = rawText.match(/\[MOD_ACTION:(\{[\s\S]*?\})\]/);
     let cleanReply = rawText;
 
-    const actionMatch = rawText.match(/\[MOD_ACTION:(\{[\s\S]*?\})\]/);
-    if (actionMatch && canModerate) {
-      try {
-        const parsed = JSON.parse(actionMatch[1]);
-        if (parsed && ['ban', 'warn', 'soft_warn'].includes(parsed.type) && parsed.target) {
-          modAction = {
-            type: parsed.type,
-            target: String(parsed.target).trim(),
-            reason: String(parsed.reason || 'لم يُذكر سبب').trim(),
-          };
-        }
-      } catch {
-        modAction = null;
-      }
+    if (actionMatch) {
       cleanReply = rawText.replace(actionMatch[0], '').trim();
+      if (canModerate) {
+        try {
+          const parsed = JSON.parse(actionMatch[1]);
+          if (parsed && ['ban', 'warn', 'soft_warn'].includes(parsed.type) && parsed.target) {
+            modAction = {
+              type: parsed.type,
+              target: String(parsed.target).trim(),
+              reason: String(parsed.reason || 'لم يُذكر سبب').trim(),
+            };
+          }
+        } catch {
+          modAction = null;
+        }
+      }
     }
 
     const finalReply = cleanReply || 'تم تنفيذ الطلب بنجاح.';
@@ -212,7 +231,7 @@ export class AiService {
       history.splice(0, history.length - MAX_HISTORY_TURNS * 2);
     }
 
-    if (history.length === 0 || recent.length === 0) {
+    if (wasEmptyHistory && !modAction) {
       this._setCached(cacheKey, finalReply);
     }
 
