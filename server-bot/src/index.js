@@ -22,7 +22,6 @@ import { handleMemberJoin } from './events/guildMemberAdd.js';
 import { handleTicketMessage } from './events/messageCreate.js';
 import { registerAuditLogs } from './events/auditLogs.js';
 import * as buildCmd from './commands/build.js';
-import * as shiftCmd from './commands/shift.js';
 import * as vacationCmd from './commands/vacation.js';
 import * as vacationLogsCmd from './commands/vacation-logs.js';
 import * as ticketCmd from './commands/ticket.js';
@@ -54,12 +53,6 @@ function getGuildConfig(guildId) {
 
   return {
     pointsLogChannelId: cfg.pointsLogChannelId || process.env.POINTS_LOG_CHANNEL_ID || null,
-    shiftChannelId: cfg.shiftChannelId || process.env.SHIFT_CHANNEL_ID || null,
-    shiftLogChannelId:
-      cfg.shiftLogChannelId ||
-      cfg.pointsLogChannelId ||
-      process.env.SHIFT_LOG_CHANNEL_ID ||
-      null,
     aiChannelId: cfg.aiChannelId || aiCfg.aiChannelId || process.env.AI_CHANNEL_ID || null,
     banLogChannelId:
       cfg.banLogChannelId || aiCfg.banLogChannelId || process.env.BAN_LOG_CHANNEL_ID || null,
@@ -228,7 +221,6 @@ client.voiceTracker.onPointsAwarded = async ({
 
 for (const cmd of [
   buildCmd,
-  shiftCmd,
   vacationCmd,
   vacationLogsCmd,
   ticketCmd,
@@ -242,7 +234,7 @@ for (const cmd of [
   pointsCmd,
   voiceLogCmd,
 ]) {
-  if (cmd?.data?.name && typeof cmd.execute === 'function') {
+  if (cmd?.data?.name && cmd.data.name !== 'shift' && typeof cmd.execute === 'function') {
     client.commands.set(cmd.data.name, cmd);
   }
 }
@@ -562,25 +554,30 @@ function splitDiscordMessage(text, maxLen = 1950) {
 }
 
 async function registerSlashCommands(botClient) {
-  if (!process.env.DISCORD_TOKEN) {
+  const token = process.env.DISCORD_TOKEN || process.env.BOT_TOKEN;
+  if (!token) {
     console.warn('DISCORD_TOKEN is missing; skipping slash command registration.');
     return;
   }
 
-  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-  const body = [...botClient.commands.values()].map((cmd) => cmd.data.toJSON());
+  const rest = new REST({ version: '10' }).setToken(token);
+  const body = [...botClient.commands.values()]
+    .filter((cmd) => cmd?.data?.name !== 'shift')
+    .map((cmd) => cmd.data.toJSON());
 
-  if (process.env.GUILD_ID) {
+  const guildId = process.env.GUILD_ID || process.env.DEV_GUILD_ID;
+
+  if (guildId) {
     await rest.put(
-      Routes.applicationGuildCommands(botClient.user.id, process.env.GUILD_ID),
+      Routes.applicationGuildCommands(botClient.user.id, guildId),
       { body }
     );
     console.log(
-      `Registered ${body.length} guild slash commands for ${process.env.GUILD_ID}.`
+      `Registered ${body.length} guild slash commands for ${guildId} (shift excluded).`
     );
   } else {
     await rest.put(Routes.applicationCommands(botClient.user.id), { body });
-    console.log(`Registered ${body.length} global slash commands.`);
+    console.log(`Registered ${body.length} global slash commands (shift excluded).`);
   }
 }
 
@@ -736,6 +733,10 @@ client.on('voiceStateUpdate', (oldState, newState) => {
 client.on('interactionCreate', async (interaction) => {
   try {
     if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === 'shift') {
+        await sendEphemeral(interaction, '⚠️ تم إيقاف أمر الشِفت.');
+        return;
+      }
       const cmd = client.commands.get(interaction.commandName);
       if (!cmd) return;
       const cfg = interaction.guildId ? getGuildConfig(interaction.guildId) : {};
@@ -766,11 +767,6 @@ client.on('interactionCreate', async (interaction) => {
         interaction.customId?.startsWith('tcfg_'))
     ) {
       await ticketCmd.handleComponent(interaction);
-      return;
-    }
-
-    if (interaction.isButton() && interaction.customId?.startsWith('shift_')) {
-      await shiftCmd.handleShiftComponent(interaction);
       return;
     }
 
@@ -900,4 +896,4 @@ process.on('SIGINT', flushOnExit);
 process.on('SIGTERM', flushOnExit);
 
 startWebServer({ client });
-client.login(process.env.DISCORD_TOKEN);
+client.login(process.env.DISCORD_TOKEN || process.env.BOT_TOKEN);
