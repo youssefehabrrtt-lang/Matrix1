@@ -28,6 +28,14 @@ export async function execute(interaction) {
   const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
   const guildId = interaction.guildId;
   const channelId = targetChannel?.id;
+
+  if (!guildId || !channelId) {
+    return interaction.reply({
+      content: '❌ تعذر تحديد الروم أو السيرفر لتصفير السجل.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   const historyKey = `${guildId}:${channelId}`;
 
   // مسح الذاكرة من خدمة AiService لو متاحة على الـ client
@@ -37,24 +45,32 @@ export async function execute(interaction) {
       aiService.resetHistory(historyKey);
     } else if (typeof aiService.clearHistory === 'function') {
       aiService.clearHistory(historyKey);
+    } else if (typeof aiService.clear === 'function') {
+      aiService.clear(historyKey);
     } else if (aiService.histories instanceof Map) {
       aiService.histories.delete(historyKey);
+      aiService.histories.delete(channelId);
     } else if (aiService.conversations instanceof Map) {
       aiService.conversations.delete(historyKey);
+      aiService.conversations.delete(channelId);
     }
   }
 
   // تنظيف أي سجل مخزن في store.json لو موجود
   const store = loadStore() || {};
   let clearedStore = false;
-  if (store.aiHistories && Object.prototype.hasOwnProperty.call(store.aiHistories, historyKey)) {
-    delete store.aiHistories[historyKey];
-    clearedStore = true;
+
+  for (const bucketKey of ['aiHistories', 'aiConversations']) {
+    const bucket = store[bucketKey];
+    if (!bucket || typeof bucket !== 'object') continue;
+    for (const key of [historyKey, channelId]) {
+      if (Object.prototype.hasOwnProperty.call(bucket, key)) {
+        delete bucket[key];
+        clearedStore = true;
+      }
+    }
   }
-  if (store.aiConversations && Object.prototype.hasOwnProperty.call(store.aiConversations, historyKey)) {
-    delete store.aiConversations[historyKey];
-    clearedStore = true;
-  }
+
   if (clearedStore) {
     saveStore(store);
   }
