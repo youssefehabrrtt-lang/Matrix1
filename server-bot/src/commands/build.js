@@ -56,7 +56,7 @@ const ROLES_CONFIG = [
   },
   {
     name: 'MC │ Staff',
-    color: 0x000000,
+    color: 0x111214,
     members: [],
   },
   {
@@ -249,7 +249,9 @@ async function getOrCreateRole(guild, { name, color }) {
   const existing = guild.roles.cache.find((r) => r.name === name);
   if (existing) {
     if (existing.color !== color) {
-      await existing.setColor(color).catch(() => {});
+      await existing.setColor(color).catch((err) => {
+        console.warn(`[BUILD ROLE COLOR WARN] ${name}:`, err?.message || err);
+      });
     }
     return { role: existing, created: false };
   }
@@ -284,7 +286,9 @@ async function applyStaffCategoryPermissions(guild, category, roleIds) {
     })),
   ];
 
-  await category.permissionOverwrites.set(overwrites).catch(() => {});
+  await category.permissionOverwrites.set(overwrites).catch((err) => {
+    console.warn(`[BUILD PERMS WARN] ${category.name}:`, err?.message || err);
+  });
 }
 
 async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
@@ -328,8 +332,10 @@ async function publishRules(channel) {
 async function publishVacationPanel(channel) {
   if (typeof vacationCmd.buildVacationPanel === 'function') {
     const payload = await vacationCmd.buildVacationPanel();
-    await channel.send(payload);
-    return;
+    if (payload && (payload.embeds?.length || payload.components?.length || payload.content)) {
+      await channel.send(payload);
+      return;
+    }
   }
 
   const embed = new EmbedBuilder()
@@ -357,8 +363,10 @@ async function publishVacationPanel(channel) {
 async function publishTicketPanel(channel) {
   if (typeof ticketCmd.buildTicketPanel === 'function') {
     const payload = await ticketCmd.buildTicketPanel();
-    await channel.send(payload);
-    return;
+    if (payload && (payload.embeds?.length || payload.components?.length || payload.content)) {
+      await channel.send(payload);
+      return;
+    }
   }
 
   const embed = new EmbedBuilder()
@@ -494,7 +502,9 @@ export async function execute(interaction) {
         continue;
       }
       if (!member.roles.cache.has(role.id)) {
-        await member.roles.add(role.id, 'إسناد تلقائي عبر /build run').catch(() => {});
+        await member.roles.add(role.id, 'إسناد تلقائي عبر /build run').catch((err) => {
+          console.warn(`[BUILD ROLE ASSIGN WARN] ${roleCfg.name} -> ${member.id}:`, err?.message || err);
+        });
         assignedCount++;
       }
     }
