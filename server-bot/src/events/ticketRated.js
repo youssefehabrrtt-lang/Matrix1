@@ -1,10 +1,14 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { sendPointsLog } from '../services/pointsLogger.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+const DEFAULT_RATING_BANNER_URL =
+  'https://cdn.discordapp.com/attachments/1572375680455417999/1583531764377456792/Gemini_Generated_Image_995a0da61139a497.jpeg?ex=6b26ba61&is=6b2568e1&hm=7992f33fe480b0d2df700e0f93ff1aaa3a88b29929d504012128aef0733b4e62';
+
 const RATING_BANNER_URL =
   process.env.TICKET_RATING_BANNER_URL ||
   process.env.BANNER_URL ||
-  'https://example.com/ticket-rating-banner.png'; // استبدله برابط البانر المباشر
+  DEFAULT_RATING_BANNER_URL;
 
 const RATING_POINTS_MAP = {
   5: 1,
@@ -21,13 +25,13 @@ export function getPointsForRating(rating) {
 
 export function buildRatingPanel({ guildId, ticketKey, staffId, ownerId }) {
   const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
+    .setColor(PURPLE_ACCENT)
     .setDescription(
       [
         `# ⭐ تقييم التذكرة #${ticketKey}`,
-        `## قيّم تجربة الدعم مع <@${staffId}>`,
-        '• **5⭐** أو **4⭐** ← **+1 نقطة شِفت**',
-        '• **3⭐** أو **2⭐** ← **+0.5 نقطة شِفت**',
+        staffId ? `## قيّم تجربة الدعم مع <@${staffId}>` : '## قيّم تجربة الدعم',
+        '• **5⭐** أو **4⭐** ← **+1 نقطة**',
+        '• **3⭐** أو **2⭐** ← **+0.5 نقطة**',
         '• **1⭐** ← **0 نقطة**',
       ].join('\n')
     )
@@ -84,16 +88,20 @@ export async function handleTicketRated({
   const numericRating = Number(rating);
   const pointsToAward = getPointsForRating(numericRating);
 
-  const result = await pointsService.handleTicketRating({
-    guildId,
-    ticketId,
-    staffId,
-    rating: numericRating,
-    points: pointsToAward,
-    comment,
-  });
+  let result = { awarded: false, points: 0, balance: null, reason: 'NO_POINTS_SERVICE' };
 
-  if (alertChannelId) {
+  if (typeof pointsService?.handleTicketRating === 'function') {
+    result = await pointsService.handleTicketRating({
+      guildId,
+      ticketId,
+      staffId,
+      rating: numericRating,
+      points: pointsToAward,
+      comment,
+    });
+  }
+
+  if (alertChannelId && typeof client?.channels?.fetch === 'function') {
     const alertChannel = await client.channels.fetch(alertChannelId).catch(() => null);
     if (alertChannel?.isTextBased()) {
       const ratingEmbed = new EmbedBuilder()
@@ -103,11 +111,11 @@ export async function handleTicketRated({
             '# 📝 تقييم تيكيت جديد',
             `## التيكيت رقم \`#${ticketId}\``,
             `**المسؤول:** <@${staffId}>`,
-            `**المقيّم:** <@${ratedById}>`,
+            ratedById ? `**المقيّم:** <@${ratedById}>` : null,
             `**التقييم:** ${numericRating} ⭐`,
             comment ? `**الملاحظة:** ${comment}` : null,
             `**حالة النقاط:** ${
-              result.awarded ? `تمت إضافة +${result.points} نقطة` : 'لم تُضف نقاط'
+              result?.awarded ? `تمت إضافة +${result.points} نقطة` : 'لم تُضف نقاط'
             }`,
           ]
             .filter(Boolean)
@@ -120,7 +128,7 @@ export async function handleTicketRated({
     }
   }
 
-  if (!result.awarded || (result.points ?? 0) <= 0) {
+  if (!result?.awarded || (result.points ?? 0) <= 0) {
     return result;
   }
 
@@ -139,9 +147,9 @@ export async function handleTicketRated({
     reason,
     extraLines: [
       `**رقم التيكيت:** \`#${ticketId}\``,
-      `**المقيّم:** <@${ratedById}>`,
-    ],
-  });
+      ratedById ? `**المقيّم:** <@${ratedById}>` : null,
+    ].filter(Boolean),
+  }).catch(console.error);
 
   return result;
 }
