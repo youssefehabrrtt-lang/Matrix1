@@ -6,12 +6,22 @@ export class VoiceTracker {
     this.pointsPerMinute = Number(options.pointsPerMinute ?? 0.2);
     this.onPointsAwarded = null;
 
-    this.sessions = new Map(); // key: `${guildId}:${userId}` -> { guildId, userId, joinedAt, lastTickAt }
+    this.sessions = new Map(); // key: `${guildId}:${userId}` -> { guildId, userId, lastTickAt }
     this.timer = null;
   }
 
   _key(guildId, userId) {
     return `${guildId}:${userId}`;
+  }
+
+  _getTransactionRunner() {
+    if (typeof this.pointsService?.transaction === 'function') {
+      return (fn) => this.pointsService.transaction(fn);
+    }
+    if (typeof this.pointsService?.db?.transaction === 'function') {
+      return (fn) => this.pointsService.db.transaction(fn);
+    }
+    return null;
   }
 
   start() {
@@ -21,6 +31,7 @@ export class VoiceTracker {
         console.error('[VOICE TRACKER FLUSH ERROR]:', err);
       });
     }, this.flushIntervalMs);
+    if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
   stop() {
@@ -75,7 +86,8 @@ export class VoiceTracker {
     for (const [key, session] of entries) {
       try {
         await this._settleSession(session.guildId, session.userId, now);
-        session.lastTickAt = now;
+        const current = this.sessions.get(key);
+        if (current) current.lastTickAt = now;
       } catch (err) {
         console.error(`[VOICE TRACKER SESSION ERROR ${key}]:`, err);
       }
@@ -85,14 +97,17 @@ export class VoiceTracker {
   async _settleSession(guildId, userId, now) {
     const key = this._key(guildId, userId);
     const session = this.sessions.get(key);
-    if (!session || !this.pointsService?.transaction) return;
+    const runTx = this._getTransactionRunner();
+    if (!session || !runTx) return;
 
     const elapsedSeconds = Math.max(0, Math.floor((now - session.lastTickAt) / 1000));
     if (elapsedSeconds <= 0) return;
 
-    await this.pointsService.transaction(async (tx) => {
+    let awardedPayload = null;
+
+    await runTx(async (tx) => {
       const row = await tx.getOrCreateUserPoints(guildId, userId);
-      const totalSeconds = Number(row.voice_seconds_acc || 0) + elapsedSeconds;
+      const totalSeconds = Number(row?.voice_seconds_acc || 0) + elapsedSeconds;
 
       const fullMinutes = Math.floor(totalSeconds / 60);
       const remainderSeconds = totalSeconds % 60;
@@ -104,9 +119,12 @@ export class VoiceTracker {
       if (rawEarned <= 0) return;
 
       const todayEarned = Number(
-        (await tx.getTodayPointsBySource(guildId, userId, 'voice')) || 0
+        (await tx.getTodayPointsBySource(guildId, userId, 'voice_hour')) || 0
       );
-      const remainingCap = Math.max(0, Number((this.dailyVoiceCapPoints - todayEarned).toFixed(2)));
+      const remainingCap = Math.max(
+        0,
+        Number((this.dailyVoiceCapPoints - todayEarned).toFixed(2))
+      );
       const earned = Math.min(rawEarned, remainingCap);
 
       if (earned <= 0) return;
@@ -116,23 +134,27 @@ export class VoiceTracker {
         guildId,
         userId,
         delta: earned,
-        source: 'voice',
+        source: 'voice_hour',
         referenceId: `voice:${guildId}:${userId}:${now}`,
         reason: `Voice activity (${fullMinutes}m)`,
       });
 
       const updated = await tx.getOrCreateUserPoints(guildId, userId);
 
-      if (typeof this.onPointsAwarded === 'function') {
-        await this.onPointsAwarded({
-          guildId,
-          userId,
-          earned,
-          balance: updated.balance,
-          source: 'voice',
-          reason: `نشاط صوتي (${fullMinutes} دقيقة)`,
-        });
-      }
+      awardedPayload = {
+        guildId,
+        userId,
+        earned,
+        balance: updated?.balance ?? 0,
+        source: 'voice_hour',
+        reason: `نشاط صوتي (${fullMinutes} دقيقة)`,
+      };
     });
+
+    if (awardedPayload && typeof this.onPointsAwarded === 'function') {
+      await this.onPointsAwarded(awardedPayload).catch((err) => {
+        console.error('[VOICE TRACKER CALLBACK ERROR]:', err);
+      });
+    }
   }
 }
