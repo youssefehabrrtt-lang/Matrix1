@@ -116,7 +116,7 @@ function getRatingBannerUrl() {
 
 function getPanelColor() {
   const raw = getEnvValue('TICKET_PANEL_COLOR', 'ticket_panel_color');
-  if (!raw) return 0x5865f2;
+  if (!raw) return 0x8b5cf6;
 
   const cleaned = raw.replace(/^#/, '');
   const parsed = Number.parseInt(cleaned, 16);
@@ -129,7 +129,7 @@ function getPanelColor() {
     return numeric;
   }
 
-  return 0x5865f2;
+  return 0x8b5cf6;
 }
 
 function getStaffRoleId() {
@@ -329,7 +329,7 @@ function buildAllTicketsReport(tickets) {
 
     return [
       '========================================',
-      `تيكت رقم: #${t.number ?? '?'} | النوع: ${t.typeLabel || t.type || 'تذكرة'} | الحالة: تم فتح التذكرة (${t.status || 'open'})`,
+      `تيكت رقم: #${t.number ?? '?'} | النوع: ${t.typeLabel || t.type || 'تذكرة'} | الحالة: ${formatTicketStatus(t.status)}`,
       `صاحب التذكرة: ${t.ownerTag || t.ownerId || 'غير معروف'}`,
       `المستلم: ${t.claimedTag || staffId || 'لم تُستلم'}`,
       `التقييم: ${t.rating ? `${t.rating}/5` : 'لم يُقيّم'}`,
@@ -936,7 +936,7 @@ export async function handleComponent(interaction) {
       await interaction.update({ components: [] }).catch(() => {});
 
       const rewardText = reward.awarded
-        ? `وتم إضافة **+${reward.points}** نقطة شِفت للمسؤول <@${staffIdForRating}>.`
+        ? `وتم إضافة **+${reward.points}** نقطة للمسؤول <@${staffIdForRating}>.`
         : 'ولم تُضف نقاط إضافية لهذا التقييم.';
 
       return replyEphemeral(
