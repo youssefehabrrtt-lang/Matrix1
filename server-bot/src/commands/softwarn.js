@@ -8,6 +8,8 @@ import { SoftWarningService } from '../services/softWarningService.js';
 import { loadStore } from '../services/store.js';
 import { getLogChannelId } from './build.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 export const data = new SlashCommandBuilder()
   .setName('softwarn')
   .setDescription('إدارة الإنذارات الخفيفة (Soft Warn)')
@@ -54,6 +56,13 @@ async function sendSoftWarnLog(guild, type, payload) {
 }
 
 export async function execute(interaction) {
+  if (!interaction.guildId || !interaction.guild) {
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   const sub = interaction.options.getSubcommand();
   const targetUser = interaction.options.getUser('user', true);
   const service =
@@ -114,7 +123,7 @@ export async function execute(interaction) {
     return interaction.reply({
       embeds: [
         new EmbedBuilder()
-          .setColor(0xf1c40f)
+          .setColor(PURPLE_ACCENT)
           .setDescription(`# 📋 سجل السوفت وورن\n## <@${targetUser.id}>\n${lines.join('\n')}`),
       ],
       flags: MessageFlags.Ephemeral,
