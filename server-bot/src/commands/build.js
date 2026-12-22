@@ -100,7 +100,7 @@ const ROLES_CONFIG = [
   },
 ];
 
-// مساعد موحد لقراءة روم اللوج الصحيح في ban / warn / softwarn / points / ticket
+// مساعد موحد لقراءة روم اللوج الصحيح في ban / warn / softwarn / points / ticket / voice
 export function getLogChannelId(store, guildId, type) {
   const cfg = store?.guildConfigs?.[guildId] || {};
   const map = {
@@ -110,6 +110,7 @@ export function getLogChannelId(store, guildId, type) {
     points: cfg.pointsLogChannelId || store?.pointsLogChannelId,
     ticket: cfg.ticketLogChannelId || store?.ticketLogChannelId,
     ticketTranscript: cfg.ticketTranscriptChannelId || store?.ticketTranscriptChannelId,
+    voice: cfg.voiceLogChannelId || store?.voiceLogChannelId,
     mod: cfg.modLogChannelId || store?.modLogChannelId,
   };
   return map[type] || map.mod || null;
@@ -203,6 +204,10 @@ function matchChannelRole(channelName, detected) {
   if (!detected.warnLogChannelId && (n.includes('warn') || n.includes('تحذير') || n.includes('وورن'))) {
     detected.warnLogChannelId = channelName;
     return 'warnLog';
+  }
+  if (!detected.voiceLogChannelId && (n.includes('voice') || n.includes('صوت'))) {
+    detected.voiceLogChannelId = channelName;
+    return 'voiceLog';
   }
   if (!detected.modLogChannelId && (n.includes('log') || n.includes('لوج') || n.includes('سجل'))) {
     detected.modLogChannelId = channelName;
@@ -331,8 +336,8 @@ async function publishRules(channel) {
 }
 
 async function publishVacationPanel(channel) {
-  if (typeof vacationCmd.buildVacationPanel === 'function') {
-    const payload = await vacationCmd.buildVacationPanel();
+  if (typeof vacationCmd.buildVacationPanelPayload === 'function') {
+    const payload = await vacationCmd.buildVacationPanelPayload();
     if (payload && (payload.embeds?.length || payload.components?.length || payload.content)) {
       await channel.send(payload);
       return;
@@ -390,7 +395,7 @@ export async function execute(interaction) {
   const privateCategories = [];
 
   const store = loadStore() || {};
-  store.buildSnapshots = store.buildSnapshots || {};
+  store.buildSnapshots ??= {};
   const prevSnapshot = store.buildSnapshots[guild.id] || {
     categoryIds: [],
     channelIds: [],
@@ -487,7 +492,7 @@ export async function execute(interaction) {
   }
 
   // 3. حفظ أرقام الرومات واللوجات والرولات والـ snapshot في store.js
-  store.guildConfigs = store.guildConfigs || {};
+  store.guildConfigs ??= {};
   const prevCfg = store.guildConfigs[guild.id] || {};
   const resolvedTicketLogId = channelsByRole.ticketLog?.id || prevCfg.ticketLogChannelId || null;
   const resolvedTicketTranscriptId =
@@ -505,6 +510,7 @@ export async function execute(interaction) {
     warnLogChannelId: channelsByRole.warnLog?.id || prevCfg.warnLogChannelId || null,
     softWarnLogChannelId:
       channelsByRole.softWarnLog?.id || prevCfg.softWarnLogChannelId || null,
+    voiceLogChannelId: channelsByRole.voiceLog?.id || prevCfg.voiceLogChannelId || null,
     modLogChannelId: channelsByRole.modLog?.id || prevCfg.modLogChannelId || null,
     roleIds,
     updatedAt: new Date().toISOString(),
@@ -537,6 +543,7 @@ export async function execute(interaction) {
     channelsByRole.softWarnLog
       ? `• لوج السوفت وورن: <#${channelsByRole.softWarnLog.id}>`
       : null,
+    channelsByRole.voiceLog ? `• لوج الفويس: <#${channelsByRole.voiceLog.id}>` : null,
     missingMembers.length
       ? `• أعضاء لم يُعثر عليهم (استبدلهم بـ User ID): ${missingMembers.join('، ')}`
       : null,
