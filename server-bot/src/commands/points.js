@@ -8,6 +8,7 @@ import { loadStore, saveStore } from '../services/store.js';
 import { sendPointsLog } from '../services/pointsLogger.js';
 
 const BANNER_URL = process.env.POINTS_BANNER_URL || process.env.BANNER_URL || '';
+const PURPLE_ACCENT = 0x8b5cf6;
 
 export const data = new SlashCommandBuilder()
   .setName('points')
@@ -170,8 +171,15 @@ async function applyStoreBalanceMutation({
 }
 
 export async function execute(interaction, context = {}) {
-  const pointsService = context.pointsService || interaction.client?.points;
   const guildId = interaction.guildId;
+  if (!guildId) {
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
+  const pointsService = context.pointsService || interaction.client?.points;
   const pointsLogChannelId = resolvePointsLogChannelId(
     guildId,
     context.pointsLogChannelId
@@ -187,7 +195,7 @@ export async function execute(interaction, context = {}) {
     const balance = Number(row?.balance || 0);
 
     const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
+      .setColor(PURPLE_ACCENT)
       .setTitle('💎 رصيد النقاط')
       .setDescription(
         `**العضو:** <@${targetUser.id}>\n**الرصيد الحالي:** \`${balance}\` نقطة`
@@ -314,8 +322,10 @@ export async function execute(interaction, context = {}) {
   if (pointsLogChannelId) {
     await sendPointsLog({
       client: interaction.client,
+      guild: interaction.guild,
       logChannelId: pointsLogChannelId,
       userId: targetUser.id,
+      actorId: interaction.user.id,
       earned: earnedForLog,
       balance: nextBalance,
       source: `admin_${sub}`,
