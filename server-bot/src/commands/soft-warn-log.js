@@ -7,6 +7,8 @@ import {
 } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
 
+const PURPLE_ACCENT = 0x8b5cf6;
+
 export const data = new SlashCommandBuilder()
   .setName('soft-warn-log')
   .setDescription('تحديد تشانل لوج السوفت وورن')
@@ -20,6 +22,13 @@ export const data = new SlashCommandBuilder()
   );
 
 export async function execute(interaction) {
+  if (!interaction.guildId) {
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   const channel = interaction.options.getChannel('channel', true);
   const store = loadStore() || {};
 
@@ -30,7 +39,7 @@ export async function execute(interaction) {
   saveStore(store);
 
   const embed = new EmbedBuilder()
-    .setColor(0xf39c12)
+    .setColor(PURPLE_ACCENT)
     .setDescription(
       [
         '# ⚠️ تم تحديث لوج السوفت وورن',
