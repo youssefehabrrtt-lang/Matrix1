@@ -15,6 +15,7 @@ import {
 import { loadStore, saveStore } from '../services/store.js';
 
 const AFK_IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 دقيقة
+const PURPLE_ACCENT = 0x8b5cf6;
 const closingPrivateChannels = new Set();
 const afkTimers = new Map();
 
@@ -181,7 +182,7 @@ function getPrivateViewAccess(guild, store) {
   return { roleIds, userIds };
 }
 
-async function sendVoiceActionLog(guild, store, voiceChannelId, lines, color = 0x5865f2) {
+async function sendVoiceActionLog(guild, store, voiceChannelId, lines, color = PURPLE_ACCENT) {
   const logChannelId = getVoiceLogChannelId(store, guild.id);
   if (!logChannelId) return;
 
@@ -208,7 +209,7 @@ async function sendVoiceActionLog(guild, store, voiceChannelId, lines, color = 0
 
 function buildPanelPayload(voiceChannel, isPrivate, ownerId, privateChannelId = null) {
   const embed = new EmbedBuilder()
-    .setColor(isPrivate ? 0xe67e22 : 0x2ecc71)
+    .setColor(isPrivate ? PURPLE_ACCENT : 0x2ecc71)
     .setDescription(
       [
         `# 🎛️ لوحة تحكم الفويس — <#${voiceChannel.id}>`,
@@ -505,22 +506,26 @@ export async function execute(interaction) {
     current.privateChannelId
   );
 
-  await voiceChannel.send(payload).catch(async () => {
-    await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
-  });
+  const sentInVoice = await voiceChannel.send(payload).catch(() => null);
 
-  if (!interaction.replied && !interaction.deferred) {
-    await interaction.reply({
+  if (sentInVoice) {
+    return interaction.reply({
       content: `✅ تم إرسال لوحة التحكم داخل الفويس <#${voiceChannel.id}>.`,
       flags: MessageFlags.Ephemeral,
     });
   }
+
+  return interaction.reply({
+    ...payload,
+    content: '⚠️ تعذر الإرسال داخل الغرفة الصوتية مباشرة، تم عرض اللوحة هنا:',
+    flags: MessageFlags.Ephemeral,
+  });
 }
 
 function parseUserId(raw) {
   const m = String(raw || '')
     .trim()
-    .match(/^(?:<@!?)?(\d{15,22})>?$/);
+    .match(/^(?:<@!?)?(\d{15,22})>?\$/);
   return m ? m[1] : null;
 }
 
@@ -740,212 +745,4 @@ export async function handleComponent(interaction) {
       let movedBack = 0;
       if (privateChannel) {
         for (const m of [...privateChannel.members.values()]) {
-          clearAfkTimer(guild.id, m.id);
-          await m.voice.setChannel(voiceChannel.id, 'إرجاع إلى الغرفة العامة').catch(() => {});
-          movedBack++;
-        }
-      }
-
-      await restoreSourceOverwrites(voiceChannel, state);
-
-      if (privateChannel) {
-        await privateChannel.delete('إغلاق الغرفة الخاصة بعد العودة لـ Public').catch(() => {});
-      }
-
-      state.isPrivate = false;
-      state.privateChannelId = null;
-      state.prevOverwrites = null;
-      store.voiceControl[voiceChannel.id] = state;
-      saveStore(store);
-
-      await sendVoiceActionLog(
-        guild,
-        store,
-        voiceChannel.id,
-        [
-          `• **الإجراء:** تحويل إلى **Public** وإرجاع الأعضاء`,
-          `• **عدد الراجعين:** ${movedBack}`,
-          `• **بواسطة:** <@${interaction.user.id}>`,
-        ],
-        0x2ecc71
-      );
-
-      await interaction.update(buildPanelPayload(voiceChannel, false, state.ownerId, null));
-      return true;
-    }
-
-    if (prefix === 'vlog_refresh') {
-      await interaction.update(
-        buildPanelPayload(
-          voiceChannel,
-          Boolean(state.isPrivate),
-          state.ownerId,
-          state.privateChannelId
-        )
-      );
-      return true;
-    }
-
-    if (
-      prefix === 'vlog_allow_modal' ||
-      prefix === 'vlog_kick_modal' ||
-      prefix === 'vlog_mute_modal'
-    ) {
-      const titles = {
-        vlog_allow_modal: 'إدخال عضو للغرفة الصوتية',
-        vlog_kick_modal: 'إخراج عضو من الغرفة الصوتية',
-        vlog_mute_modal: 'كتم / فك كتم عضو في الفويس',
-      };
-      const modal = new ModalBuilder()
-        .setCustomId(`${prefix.replace('_modal', '_submit')}:${channelId}`)
-        .setTitle(titles[prefix]);
-
-      const userInput = new TextInputBuilder()
-        .setCustomId('user_id')
-        .setLabel('User ID أو Mention للعضو')
-        .setStyle(TextInputStyle.Short)
-        .setRequired(true);
-
-      const rows = [new ActionRowBuilder().addComponents(userInput)];
-
-      if (prefix === 'vlog_mute_modal') {
-        const muteInput = new TextInputBuilder()
-          .setCustomId('mute_state')
-          .setLabel('اكتب: mute أو unmute')
-          .setStyle(TextInputStyle.Short)
-          .setValue('mute')
-          .setRequired(true);
-        rows.push(new ActionRowBuilder().addComponents(muteInput));
-      }
-
-      modal.addComponents(...rows);
-      await interaction.showModal(modal);
-      return true;
-    }
-  }
-
-  if (interaction.isModalSubmit()) {
-    const userId = parseUserId(interaction.fields.getTextInputValue('user_id'));
-    if (!userId) {
-      await interaction.reply({
-        content: '⚠️ User ID غير صحيح.',
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    if (prefix === 'vlog_allow_submit') {
-      if (!botMember?.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        await interaction.reply({
-          content: '❌ البوت يحتاج صلاحية Manage Channels.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      await activeVoiceChannel.permissionOverwrites.edit(userId, {
-        ViewChannel: true,
-        Connect: true,
-        Speak: true,
-      });
-
-      await sendVoiceActionLog(
-        guild,
-        store,
-        activeVoiceChannel.id,
-        [
-          `• **الإجراء:** إدخال عضو`,
-          `• **العضو:** <@${userId}>`,
-          `• **بواسطة:** <@${interaction.user.id}>`,
-        ],
-        0x3498db
-      );
-
-      await interaction.reply({
-        content: `✅ تم السماح لـ <@${userId}> بالدخول والظهور في <#${activeVoiceChannel.id}>.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    if (prefix === 'vlog_kick_submit') {
-      if (!botMember?.permissions.has(PermissionFlagsBits.MoveMembers)) {
-        await interaction.reply({
-          content: '❌ البوت يحتاج صلاحية Move Members.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      const target = await guild.members.fetch(userId).catch(() => null);
-      if (!target?.voice?.channelId || target.voice.channelId !== activeVoiceChannel.id) {
-        await interaction.reply({
-          content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      clearAfkTimer(guild.id, target.id);
-      await target.voice.disconnect('Disconnected via /voice-log panel');
-
-      await sendVoiceActionLog(
-        guild,
-        store,
-        activeVoiceChannel.id,
-        [
-          `• **الإجراء:** إخراج عضو من الفويس`,
-          `• **العضو:** <@${userId}>`,
-          `• **بواسطة:** <@${interaction.user.id}>`,
-        ],
-        0xe74c3c
-      );
-
-      await interaction.reply({
-        content: `✅ تم إخراج <@${userId}> من <#${activeVoiceChannel.id}>.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-
-    if (prefix === 'vlog_mute_submit') {
-      if (!botMember?.permissions.has(PermissionFlagsBits.MuteMembers)) {
-        await interaction.reply({
-          content: '❌ البوت يحتاج صلاحية Mute Members.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      const mode = String(interaction.fields.getTextInputValue('mute_state') || '')
-        .trim()
-        .toLowerCase();
-      const shouldMute = mode !== 'unmute' && mode !== 'off' && mode !== 'فك';
-      const target = await guild.members.fetch(userId).catch(() => null);
-      if (!target?.voice?.channelId || target.voice.channelId !== activeVoiceChannel.id) {
-        await interaction.reply({
-          content: '⚠️ العضو مش موجود داخل هذا الروم الصوتي.',
-          flags: MessageFlags.Ephemeral,
-        });
-        return true;
-      }
-      await target.voice.setMute(shouldMute, 'Muted/Unmuted via /voice-log panel');
-
-      await sendVoiceActionLog(
-        guild,
-        store,
-        activeVoiceChannel.id,
-        [
-          `• **الإجراء:** ${shouldMute ? 'كتم عضو' : 'فك كتم عضو'}`,
-          `• **العضو:** <@${userId}>`,
-          `• **بواسطة:** <@${interaction.user.id}>`,
-        ],
-        shouldMute ? 0x9b59b6 : 0x2ecc71
-      );
-
-      await interaction.reply({
-        content: shouldMute ? `🔇 تم كتم <@${userId}>.` : `🔊 تم فك كتم <@${userId}>.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return true;
-    }
-  }
-
-  return false;
-}
+          clearAfkTimer(guild.id,
