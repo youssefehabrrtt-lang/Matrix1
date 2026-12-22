@@ -7,6 +7,8 @@ import {
 } from 'discord.js';
 import { loadStore, saveStore } from '../services/store.js';
 
+const WARN_ACCENT = 0xe74c3c;
+
 export const data = new SlashCommandBuilder()
   .setName('warn-log')
   .setDescription('تحديد تشانل لوج التحذيرات التلقائي لشات AI')
@@ -20,6 +22,13 @@ export const data = new SlashCommandBuilder()
   );
 
 export async function execute(interaction) {
+  if (!interaction.guildId) {
+    return interaction.reply({
+      content: '❌ هذا الأمر يعمل داخل السيرفر فقط.',
+      flags: MessageFlags.Ephemeral,
+    });
+  }
+
   const channel = interaction.options.getChannel('channel', true);
   const store = loadStore() || {};
 
@@ -30,7 +39,7 @@ export async function execute(interaction) {
   saveStore(store);
 
   const embed = new EmbedBuilder()
-    .setColor(0xe74c3c)
+    .setColor(WARN_ACCENT)
     .setDescription(
       [
         '# 🚨 تم تحديث لوج التحذيرات',
