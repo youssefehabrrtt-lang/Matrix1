@@ -46,21 +46,21 @@ function parseUserIds(input) {
       String(input || '')
         .split(/[\s,،\n]+/)
         .map((v) => v.replace(/[<@!>]/g, '').trim())
-        .filter((v) => /^\d{15,22}$/.test(v))
+        .filter((v) => /^\d{15,22}\$/.test(v))
     ),
   ];
 }
 
 function parseRoleIds(input) {
   if (Array.isArray(input)) {
-    return [...new Set(input.map((v) => String(v).trim()).filter((v) => /^\d{15,22}$/.test(v)))];
+    return [...new Set(input.map((v) => String(v).trim()).filter((v) => /^\d{15,22}\$/.test(v)))];
   }
   return [
     ...new Set(
       String(input || '')
         .split(/[\s,،\n]+/)
         .map((v) => v.replace(/[<@&>]/g, '').trim())
-        .filter((v) => /^\d{15,22}$/.test(v))
+        .filter((v) => /^\d{15,22}\$/.test(v))
     ),
   ];
 }
@@ -77,6 +77,28 @@ function escapeHtml(value = '') {
     .replace(/>/g, gt)
     .replace(/"/g, quot)
     .replace(/'/g, apos);
+}
+
+function findTicketByKey(store, ticketId) {
+  const transcripts = store.ticketTranscripts || {};
+  const tickets = Array.isArray(store.tickets) ? store.tickets : [];
+
+  return (
+    transcripts[ticketId] ||
+    Object.values(transcripts).find(
+      (t) =>
+        String(t?.id) === String(ticketId) ||
+        String(t?.channelId) === String(ticketId) ||
+        String(t?.number) === String(ticketId)
+    ) ||
+    tickets.find(
+      (t) =>
+        String(t?.id) === String(ticketId) ||
+        String(t?.channelId) === String(ticketId) ||
+        String(t?.number) === String(ticketId)
+    ) ||
+    null
+  );
 }
 
 export function startWebServer({ client } = {}) {
@@ -97,27 +119,11 @@ export function startWebServer({ client } = {}) {
     return guildId ? client?.guilds?.cache?.get(guildId) : null;
   }
 
-  // عارض سجل التذكرة أونلاين (زر Open Ticket في تشانل سجل التذاكر)
+  // عارض سجل التذكرة أونلاين (زر Review Ticket في تشانل سجل التذاكر)
   app.get('/tickets/:ticketId', (req, res) => {
     const { ticketId } = req.params;
     const store = loadStore() || {};
-    const transcripts = store.ticketTranscripts || {};
-    const tickets = Array.isArray(store.tickets) ? store.tickets : [];
-
-    const ticket =
-      transcripts[ticketId] ||
-      Object.values(transcripts).find(
-        (t) =>
-          String(t?.id) === String(ticketId) ||
-          String(t?.channelId) === String(ticketId) ||
-          String(t?.number) === String(ticketId)
-      ) ||
-      tickets.find(
-        (t) =>
-          String(t?.id) === String(ticketId) ||
-          String(t?.channelId) === String(ticketId) ||
-          String(t?.number) === String(ticketId)
-      );
+    const ticket = findTicketByKey(store, ticketId);
 
     if (!ticket) {
       return res.status(404).type('html').send(`<!doctype html>
@@ -244,8 +250,13 @@ export function startWebServer({ client } = {}) {
     .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
     .chk{display:flex;align-items:center;gap:8px;margin-top:10px}
     .chk input{width:auto;margin:0}
+    .role-box{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;background:#0f172a;border:1px solid #334155;padding:10px;border-radius:8px;max-height:190px;overflow:auto;margin-top:6px}
+    .role-item{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+    .role-item input{width:auto;margin:0}
     .list-item{display:flex;justify-content:space-between;align-items:center;background:#0f172a;border:1px solid #334155;padding:10px 12px;border-radius:8px;margin-top:8px}
     .list-item a{color:#38bdf8;text-decoration:none;font-weight:700}
+    .chat-box{background:#020617;border:1px solid #334155;border-radius:8px;padding:12px;max-height:320px;overflow:auto;margin-top:10px;display:grid;gap:8px}
+    .chat-msg{background:#0f172a;padding:8px 10px;border-radius:6px;border-right:3px solid #8b5cf6;font-size:13px}
     pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
   </style>
 </head>
@@ -278,7 +289,7 @@ export function startWebServer({ client } = {}) {
     </div>
 
     <div id="tab-tickets" class="tab">
-      <h3>إعدادات أنواع التذاكر (رولات الرؤية والاستلام والقفل)</h3>
+      <h3>إعدادات أنواع التذاكر (اختيار مباشر للرولات)</h3>
       <div class="row">
         <div>
           <label>نوع التذكرة</label>
@@ -292,43 +303,40 @@ export function startWebServer({ client } = {}) {
           </select>
         </div>
         <div>
-          <label>روم اللوج الخاص بالنوع (اختياري)</label>
+          <label>روم اللوج الخاص بالنوع (إشعار الفتح فقط - اختياري)</label>
           <select id="tkt_logChannelId"></select>
         </div>
       </div>
 
-      <div class="row">
-        <div>
-          <label>رولات الرؤية (Role IDs مفصولة بفاصلة أو مسافة)</label>
-          <input id="tkt_viewRoleIds" placeholder="123456789012345678, ..." />
-        </div>
-        <div>
-          <label>رولات الاستلام (Role IDs)</label>
-          <input id="tkt_claimRoleIds" placeholder="123456789012345678, ..." />
-        </div>
-      </div>
+      <label style="margin-top:12px;">رولات الرؤية</label>
+      <div id="tkt_viewRoleIds" class="role-box"></div>
 
-      <div class="row">
+      <label style="margin-top:12px;">رولات الاستلام</label>
+      <div id="tkt_claimRoleIds" class="role-box"></div>
+
+      <label style="margin-top:12px;">رولات القفل</label>
+      <div id="tkt_closeRoleIds" class="role-box"></div>
+
+      <div class="row" style="margin-top:12px;">
         <div>
-          <label>رولات القفل (Role IDs)</label>
-          <input id="tkt_closeRoleIds" placeholder="123456789012345678, ..." />
-        </div>
-        <div>
-          <label>روم السجل (Transcript) الخاص بالنوع (اختياري)</label>
+          <label>روم السجل (Transcript - اختياري)</label>
           <select id="tkt_transcriptChannelId"></select>
         </div>
-      </div>
-
-      <div class="row">
-        <label class="chk"><input id="tkt_allowOpenerClaim" type="checkbox" /> السماح لصاحب التذكرة باستلامها</label>
-        <label class="chk"><input id="tkt_allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها</label>
+        <div style="display:flex;align-items:flex-end;">
+          <label class="chk"><input id="tkt_allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها</label>
+        </div>
       </div>
 
       <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
 
       <hr style="border-color:#334155;margin:20px 0" />
+      <h3>التذاكر المفتوحة والمحادثات (Live / Saved Log)</h3>
+      <div id="tickets_live_list">لا توجد تذاكر حالياً.</div>
+      <div id="tickets_chat_viewer" class="chat-box">اختر تذكرة لعرض المحادثة بين صاحبها والمستلم.</div>
+
+      <hr style="border-color:#334155;margin:20px 0" />
       <h3>سجلات التذاكر المحفوظة (Review Ticket)</h3>
-      <div id="tickets_transcripts_list">لا توجد سجلات بعد.</div>
+      <div id="tickets_transcripts_list">لا توجد سجلات محفوظة بعد.</div>
     </div>
 
     <div id="tab-channels" class="tab">
@@ -398,6 +406,7 @@ export function startWebServer({ client } = {}) {
     tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || localStorage.getItem('matrix_dashboard_token') || '';
     const logKeys = ['pointsLogChannelId','banLogChannelId','warnLogChannelId','softWarnLogChannelId','modLogChannelId','aiChannelId'];
     let ticketTypesState = {};
+    let guildRolesCache = [];
 
     function switchTab(name, btn) {
       document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
@@ -409,25 +418,70 @@ export function startWebServer({ client } = {}) {
     function headers() {
       return { 'Content-Type': 'application/json', 'x-dashboard-token': tokenInput.value.trim() };
     }
+    function renderRoleCheckboxes(roles) {
+      guildRolesCache = Array.isArray(roles) ? roles : [];
+      ['tkt_viewRoleIds', 'tkt_claimRoleIds', 'tkt_closeRoleIds'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.innerHTML = guildRolesCache.map(r =>
+          '<label class="role-item"><input type="checkbox" value="' + r.id + '" /><span>' + r.name + '</span></label>'
+        ).join('');
+      });
+      loadTicketTypeForm();
+    }
+    function setCheckedRoles(containerId, roleIds = []) {
+      const set = new Set((roleIds || []).map(String));
+      document.querySelectorAll('#' + containerId + ' input[type="checkbox"]').forEach(chk => {
+        chk.checked = set.has(String(chk.value));
+      });
+    }
+    function getCheckedRoles(containerId) {
+      return [...document.querySelectorAll('#' + containerId + ' input[type="checkbox"]:checked')].map(c => c.value);
+    }
     function loadTicketTypeForm() {
       const typeKey = document.getElementById('tkt_type').value;
       const cfg = ticketTypesState[typeKey] || {};
-      document.getElementById('tkt_viewRoleIds').value = (cfg.viewRoleIds || []).join(', ');
-      document.getElementById('tkt_claimRoleIds').value = (cfg.claimRoleIds || []).join(', ');
-      document.getElementById('tkt_closeRoleIds').value = (cfg.closeRoleIds || []).join(', ');
+      setCheckedRoles('tkt_viewRoleIds', cfg.viewRoleIds || []);
+      setCheckedRoles('tkt_claimRoleIds', cfg.claimRoleIds || []);
+      setCheckedRoles('tkt_closeRoleIds', cfg.closeRoleIds || []);
       document.getElementById('tkt_logChannelId').value = cfg.logChannelId || '';
       document.getElementById('tkt_transcriptChannelId').value = cfg.transcriptChannelId || '';
-      document.getElementById('tkt_allowOpenerClaim').checked = Boolean(cfg.allowOpenerClaim);
       document.getElementById('tkt_allowOpenerClose').checked = Boolean(cfg.allowOpenerClose);
     }
+    async function inspectTicketMessages(ticketId) {
+      const box = document.getElementById('tickets_chat_viewer');
+      box.innerHTML = 'جاري تحميل المحادثة...';
+      const r = await fetch('/api/tickets/' + encodeURIComponent(ticketId) + '/messages', { headers: headers() }).then(x => x.json());
+      if (!r.ok) {
+        box.textContent = r.error || 'تعذر تحميل المحادثة';
+        return;
+      }
+      const msgs = r.messages || [];
+      if (!msgs.length) {
+        box.textContent = 'لا توجد رسائل مسجلة لهذه التذكرة.';
+        return;
+      }
+      box.innerHTML = msgs.map(m =>
+        '<div class="chat-msg"><b>' + (m.authorTag || m.authorId || 'مستخدم') + '</b>: ' + (m.content || '(بدون نص)') + '</div>'
+      ).join('');
+    }
     async function loadTicketsTab() {
-      const [settingsRes, transcriptsRes] = await Promise.all([
+      const [settingsRes, transcriptsRes, liveRes] = await Promise.all([
         fetch('/api/tickets/settings', { headers: headers() }).then(r => r.json()),
         fetch('/api/tickets/transcripts', { headers: headers() }).then(r => r.json()),
+        fetch('/api/tickets/live', { headers: headers() }).then(r => r.json()),
       ]);
       if (settingsRes.ok) {
         ticketTypesState = settingsRes.types || {};
         loadTicketTypeForm();
+      }
+      const liveEl = document.getElementById('tickets_live_list');
+      if (liveRes.ok && Array.isArray(liveRes.items) && liveRes.items.length) {
+        liveEl.innerHTML = liveRes.items.map(t =>
+          '<div class="list-item"><div><b>#' + (t.number || t.id) + '</b> — ' + (t.typeLabel || t.type || 'تذكرة') + ' (' + (t.status || 'open') + ')</div><button style="width:auto;margin:0;padding:6px 12px" onclick="inspectTicketMessages(\'' + encodeURIComponent(t.channelId || t.number || t.id) + '\')">عرض المحادثة</button></div>'
+        ).join('');
+      } else {
+        liveEl.textContent = 'لا توجد تذاكر حالياً.';
       }
       const listEl = document.getElementById('tickets_transcripts_list');
       if (transcriptsRes.ok && Array.isArray(transcriptsRes.items) && transcriptsRes.items.length) {
@@ -442,12 +496,12 @@ export function startWebServer({ client } = {}) {
       const typeKey = document.getElementById('tkt_type').value;
       const payload = {
         typeKey,
-        viewRoleIds: document.getElementById('tkt_viewRoleIds').value,
-        claimRoleIds: document.getElementById('tkt_claimRoleIds').value,
-        closeRoleIds: document.getElementById('tkt_closeRoleIds').value,
+        viewRoleIds: getCheckedRoles('tkt_viewRoleIds'),
+        claimRoleIds: getCheckedRoles('tkt_claimRoleIds'),
+        closeRoleIds: getCheckedRoles('tkt_closeRoleIds'),
         logChannelId: document.getElementById('tkt_logChannelId').value || null,
         transcriptChannelId: document.getElementById('tkt_transcriptChannelId').value || null,
-        allowOpenerClaim: document.getElementById('tkt_allowOpenerClaim').checked,
+        allowOpenerClaim: false,
         allowOpenerClose: document.getElementById('tkt_allowOpenerClose').checked,
       };
       const r = await fetch('/api/tickets/settings', {
@@ -477,6 +531,7 @@ export function startWebServer({ client } = {}) {
       }
       if (mg.roles) {
         document.getElementById('roleId').innerHTML = mg.roles.map(r => '<option value="'+r.id+'">'+r.name+'</option>').join('');
+        renderRoleCheckboxes(mg.roles);
       }
       if (mg.channels) {
         const textCh = mg.channels.filter(c => c.type === 0);
@@ -610,7 +665,7 @@ export function startWebServer({ client } = {}) {
         closeRoleIds: parseRoleIds(closeRoleIds),
         logChannelId: logChannelId ? String(logChannelId).trim() : null,
         transcriptChannelId: transcriptChannelId ? String(transcriptChannelId).trim() : null,
-        allowOpenerClaim: Boolean(allowOpenerClaim),
+        allowOpenerClaim: false,
         allowOpenerClose: Boolean(allowOpenerClose),
         updatedAt: new Date().toISOString(),
       };
@@ -625,6 +680,71 @@ export function startWebServer({ client } = {}) {
         typeKey,
         settings: currentGuildCfg.ticketSettings.types[typeKey],
         types: currentGuildCfg.ticketSettings.types,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/tickets/live', async (req, res) => {
+    try {
+      const store = loadStore() || {};
+      const tickets = Array.isArray(store.tickets) ? store.tickets : [];
+      const items = [...tickets]
+        .sort((a, b) => Number(b?.number || 0) - Number(a?.number || 0))
+        .slice(0, 50)
+        .map((t) => ({
+          id: String(t.number ?? t.channelId ?? ''),
+          number: t.number ?? null,
+          channelId: t.channelId || null,
+          type: t.type || 'support',
+          typeLabel: t.typeLabel || t.type || 'تذكرة',
+          ownerId: t.ownerId || null,
+          ownerTag: t.ownerTag || '',
+          claimedBy: t.claimedBy || null,
+          claimedTag: t.claimedTag || '',
+          status: t.status || 'open',
+          messagesCount: Array.isArray(t.messages) ? t.messages.length : 0,
+        }));
+
+      return res.json({ ok: true, items });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/tickets/:ticketId/messages', async (req, res) => {
+    try {
+      const { ticketId } = req.params;
+      const store = loadStore() || {};
+      const ticket = findTicketByKey(store, ticketId);
+
+      if (ticket?.channelId && client?.channels) {
+        const ch = await client.channels.fetch(String(ticket.channelId)).catch(() => null);
+        if (ch?.isTextBased?.()) {
+          const fetched = await ch.messages.fetch({ limit: 50 }).catch(() => null);
+          if (fetched) {
+            const liveMsgs = [...fetched.values()]
+              .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+              .map((m) => ({
+                authorId: m.author?.id || '',
+                authorTag: m.author?.tag || m.author?.username || 'مستخدم',
+                content: m.content || '',
+                timestamp: new Date(m.createdTimestamp).toISOString(),
+              }));
+            return res.json({ ok: true, source: 'live', messages: liveMsgs });
+          }
+        }
+      }
+
+      if (!ticket) {
+        return res.status(404).json({ ok: false, error: 'Ticket not found' });
+      }
+
+      return res.json({
+        ok: true,
+        source: 'store',
+        messages: Array.isArray(ticket.messages) ? ticket.messages : [],
       });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
@@ -782,227 +902,4 @@ export function startWebServer({ client } = {}) {
     }
   });
 
-  app.post('/api/roles/toggle', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const { userId, roleId, action = 'add' } = req.body || {};
-      const member = await guild.members.fetch(String(userId || '')).catch(() => null);
-      const role = guild.roles.cache.get(String(roleId || ''));
-      if (!member || !role) {
-        return res.status(404).json({ ok: false, error: 'Member or role not found' });
-      }
-
-      if (action === 'remove') {
-        await member.roles.remove(role, 'Dashboard role remove');
-      } else {
-        await member.roles.add(role, 'Dashboard role add');
-      }
-
-      return res.json({ ok: true, userId: member.id, roleId: role.id, action });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/moderation', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const { action, userId, reason = 'Dashboard moderation', minutes = 10 } = req.body || {};
-      if (!userId) {
-        return res.status(400).json({ ok: false, error: 'userId is required' });
-      }
-
-      if (action === 'ban') {
-        await guild.members.ban(String(userId), { reason });
-      } else if (action === 'kick') {
-        const member = await guild.members.fetch(String(userId));
-        await member.kick(reason);
-      } else if (action === 'timeout') {
-        const member = await guild.members.fetch(String(userId));
-        const ms = Math.max(1, Number(minutes) || 10) * 60 * 1000;
-        await member.timeout(ms, reason);
-      } else {
-        return res.status(400).json({ ok: false, error: 'Unsupported moderation action' });
-      }
-
-      return res.json({ ok: true, action, userId });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/guild-config', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-      const guild = resolveGuild(req);
-      if (!guild) {
-        return res.status(404).json({ ok: false, error: 'Guild not found' });
-      }
-
-      const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const allowedKeys = [
-        'pointsLogChannelId',
-        'banLogChannelId',
-        'warnLogChannelId',
-        'softWarnLogChannelId',
-        'modLogChannelId',
-        'aiChannelId',
-      ];
-
-      const store = loadStore() || {};
-      store.guildConfigs ??= {};
-      const current = store.guildConfigs[guild.id] || {};
-      for (const key of allowedKeys) {
-        if (key in body) {
-          current[key] = body[key] || null;
-        }
-      }
-      current.updatedAt = new Date().toISOString();
-      store.guildConfigs[guild.id] = current;
-      saveStore(store);
-
-      return res.json({ ok: true, config: current });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/send-channel', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-
-      const { channelId, content, embedTitle, embedColor } = req.body || {};
-      const trimmed = String(content || '').trim();
-      if (!channelId || !trimmed) {
-        return res.status(400).json({ ok: false, error: 'channelId and content are required' });
-      }
-
-      const channel = await client.channels.fetch(channelId).catch(() => null);
-      if (!channel?.isTextBased?.()) {
-        return res.status(404).json({ ok: false, error: 'Text channel not found' });
-      }
-
-      const payload = embedTitle
-        ? {
-            embeds: [
-              new EmbedBuilder()
-                .setColor(
-                  Number.parseInt(String(embedColor || '8b5cf6').replace('#', ''), 16) ||
-                    PURPLE_ACCENT
-                )
-                .setTitle(String(embedTitle).slice(0, 256))
-                .setDescription(trimmed.slice(0, 4000))
-                .setTimestamp(),
-            ],
-          }
-        : { content: trimmed.slice(0, 2000) };
-
-      const sent = await channel.send(payload);
-
-      const store = loadStore() || {};
-      store.webBroadcasts ??= [];
-      store.webBroadcasts.unshift({
-        id: sent.id,
-        mode: 'channel',
-        channelId: channel.id,
-        channelName: channel.name || channel.id,
-        content: trimmed,
-        sentAt: new Date().toISOString(),
-      });
-      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
-      saveStore(store);
-
-      return res.json({ ok: true, messageId: sent.id });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.post('/api/send-dm', async (req, res) => {
-    try {
-      if (!client?.isReady?.()) {
-        return res.status(503).json({ ok: false, error: 'Bot is not ready yet' });
-      }
-
-      const { targets, content, asEmbed } = req.body || {};
-      const trimmed = String(content || '').trim();
-      const userIds = parseUserIds(targets);
-
-      if (!userIds.length || !trimmed) {
-        return res.status(400).json({ ok: false, error: 'At least one valid user ID and content are required' });
-      }
-
-      const results = [];
-      for (const userId of userIds) {
-        try {
-          const user = await client.users.fetch(userId);
-          const payload = asEmbed
-            ? {
-                embeds: [
-                  new EmbedBuilder()
-                    .setColor(PURPLE_ACCENT)
-                    .setDescription(trimmed.slice(0, 4000))
-                    .setTimestamp(),
-                ],
-              }
-            : { content: trimmed.slice(0, 2000) };
-
-          await user.send(payload);
-          results.push({ userId, tag: user.tag, ok: true });
-        } catch (err) {
-          results.push({ userId, ok: false, error: err.message });
-        }
-      }
-
-      const store = loadStore() || {};
-      store.webBroadcasts ??= [];
-      store.webBroadcasts.unshift({
-        id: `${Date.now()}`,
-        mode: 'dm',
-        targets: results,
-        content: trimmed,
-        sentAt: new Date().toISOString(),
-      });
-      store.webBroadcasts = store.webBroadcasts.slice(0, 100);
-      saveStore(store);
-
-      return res.json({
-        ok: true,
-        sentCount: results.filter((r) => r.ok).length,
-        failedCount: results.filter((r) => !r.ok).length,
-        results,
-      });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err.message });
-    }
-  });
-
-  app.get('/api/history', (req, res) => {
-    const store = loadStore() || {};
-    return res.json({ ok: true, items: (store.webBroadcasts || []).slice(0, 30) });
-  });
-
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`[WEB PANEL] Running on http://localhost:${port}`);
-  });
-
-  return app;
-}
+  app.post('/
