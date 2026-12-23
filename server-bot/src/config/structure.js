@@ -12,6 +12,15 @@ export const SERVER_STRUCTURE = [
     ],
   },
   {
+    name: '✦ ┃ Social Media',
+    privateToStaff: false,
+    channels: [
+      { name: '🎬┃live-now', type: 'text' },
+      { name: '⭕┃tiktok', type: 'text' },
+      { name: '💠┃account', type: 'text' },
+    ],
+  },
+  {
     name: '✦ ┃ الدردشة',
     privateToStaff: false,
     channels: [
@@ -38,7 +47,6 @@ export const SERVER_STRUCTURE = [
     privateToStaff: false,
     channels: [
       { name: '🎫┃فتح-تذكرة', type: 'text' },
-      { name: '📥┃تيكيتات-الإدارة', type: 'text' },
       { name: '🗂️┃سجل-التذاكر', type: 'text' },
     ],
   },
@@ -94,11 +102,14 @@ export const SERVER_STRUCTURE = [
 
 export const CHANNEL_NAMES = {
   welcome: '✦┃welcome',
+  rules: '📜┃rules',
   leave: '👋┃leave',
+  liveNow: '🎬┃live-now',
+  tiktok: '⭕┃tiktok',
+  account: '💠┃account',
   ticketsLog: '🎫┃لوج-التذاكر',
   ticketsArchive: '🗂️┃سجل-التذاكر',
   ticketsTranscript: '🗂️┃سجل-التذاكر',
-  staffTickets: '📥┃تيكيتات-الإدارة',
   vacationsPanel: '📝┃لوحة-الإجازة',
   vacationsLog: '🏖️┃لوج-الإجازات',
   voiceLog: '🎙️┃لوج-الصوت',
