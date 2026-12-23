@@ -17,8 +17,11 @@ const RULES_ACCENT = 0xf1c40f;
 const WELCOME_ACCENT = 0x2b2d31;
 const SOCIAL_ACCENT = 0xf1c40f;
 
+const DEFAULT_WELCOME_BANNER_URL = '';
+
 const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
-const WELCOME_BANNER_URL = process.env.WELCOME_BANNER_URL || process.env.BANNER_URL || '';
+const WELCOME_BANNER_URL =
+  process.env.WELCOME_BANNER_URL || process.env.BANNER_URL || DEFAULT_WELCOME_BANNER_URL;
 const SOCIAL_BANNER_URL = process.env.SOCIAL_BANNER_URL || process.env.BANNER_URL || '';
 
 const DEFAULT_LIVE_ACCOUNT_URL = 'https://kick.com/matrix332';
