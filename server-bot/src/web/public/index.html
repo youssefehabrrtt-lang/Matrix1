@@ -5,21 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>تحكم البوت — لوحة السيرفر</title>
   <style>
+    * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6edf3; margin: 0; padding: 24px; }
-    .wrap { max-width: 960px; margin: auto; display: grid; gap: 18px; }
-    .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 18px; }
+    .wrap { max-width: 1020px; margin: auto; display: grid; gap: 18px; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 18px; position: relative; z-index: 1; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     label { display: block; font-size: 13px; color: #9da7b3; margin-bottom: 6px; }
     input, select, textarea, button {
-      width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid #30363d;
+      width: 100%; border-radius: 8px; border: 1px solid #30363d;
       background: #0d1117; color: #e6edf3; padding: 10px 12px; font-size: 14px;
     }
     textarea { min-height: 95px; resize: vertical; }
     button { background: #8b5cf6; border: none; font-weight: 700; cursor: pointer; margin-top: 10px; }
     button:hover { opacity: 0.92; }
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-    .tabs button { width: auto; margin-top: 0; padding: 9px 15px; background: #21262d; border: 1px solid #30363d; }
-    .tabs button.active { background: #8b5cf6; border-color: #8b5cf6; }
+    button.danger { background: #dc2626; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; position: relative; z-index: 5; }
+    .tab-btn { width: auto; margin-top: 0; padding: 9px 15px; background: #21262d; border: 1px solid #30363d; color: #e6edf3; }
+    .tab-btn.active { background: #8b5cf6; border-color: #8b5cf6; }
     .tab-panel { display: none; }
     .tab-panel.active { display: grid; gap: 18px; }
     .chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #e6edf3; font-size: 14px; }
@@ -29,37 +31,21 @@
     .hist-item { border-top: 1px solid #21262d; padding: 10px 0; font-size: 13px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
     .hist-item a { color: #58a6ff; text-decoration: none; font-weight: 700; white-space: nowrap; }
     .role-box {
-      background: #0d1117;
-      border: 1px solid #30363d;
-      border-radius: 10px;
-      padding: 12px;
-      max-height: 220px;
-      overflow-y: auto;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-      gap: 8px;
+      background: #0d1117; border: 1px solid #30363d; border-radius: 10px; padding: 12px;
+      max-height: 220px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px;
     }
     .role-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 10px;
-      border-radius: 8px;
-      background: #161b22;
-      border: 1px solid #21262d;
-      cursor: pointer;
-      font-size: 13px;
-      user-select: none;
-    }
-    .role-item:has(input:checked) {
-      border-color: #8b5cf6;
-      background: rgba(139, 92, 246, 0.14);
+      display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px;
+      background: #161b22; border: 1px solid #21262d; cursor: pointer; font-size: 13px; user-select: none;
     }
     .role-item input { width: auto; margin: 0; cursor: pointer; }
     .role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: #8b5cf6; }
     .role-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
     .role-actions { display: flex; gap: 6px; }
     .mini-btn { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; background: #21262d; border: 1px solid #30363d; }
+    .chat-box { background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 12px; max-height: 300px; overflow: auto; margin-top: 10px; display: grid; gap: 8px; }
+    .chat-msg { background: #161b22; padding: 8px 10px; border-radius: 6px; border-right: 3px solid #8b5cf6; font-size: 13px; }
+    pre { background: #0d1117; border: 1px solid #30363d; padding: 12px; border-radius: 8px; overflow: auto; font-size: 12px; }
     @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -73,13 +59,16 @@
           <input id="botStatus" type="text" readonly value="جاري التحميل..." />
         </div>
         <div style="display:flex; align-items:flex-end;">
-          <button onclick="loadOverview()" style="margin-top:0;">تحديث الرومات والأعضاء والرولات</button>
+          <button id="refreshBtn" type="button" style="margin-top:0;">تحديث الرومات والأعضاء والرولات</button>
         </div>
       </div>
 
-      <div class="tabs" style="margin-top:14px;">
-        <button id="tabBtn-broadcast" class="active" onclick="switchTab('broadcast')">📢 الرسائل والخاص</button>
-        <button id="tabBtn-tickets" onclick="switchTab('tickets')">🎫 التذاكر (Tickets)</button>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="broadcast">📢 الرسائل والخاص</button>
+        <button type="button" class="tab-btn" data-tab="tickets">🎫 التذاكر</button>
+        <button type="button" class="tab-btn" data-tab="channels">📁 الرومات</button>
+        <button type="button" class="tab-btn" data-tab="roles">🎭 الرولات</button>
+        <button type="button" class="tab-btn" data-tab="mod">🛡️ الإدارة واللوجات</button>
       </div>
     </div>
 
@@ -98,26 +87,24 @@
             <input id="embedColor" type="text" value="8b5cf6" />
           </div>
         </div>
-        <label style="margin-top:10px;">النص (مثال: السلام عليكم)</label>
+        <label style="margin-top:10px;">النص</label>
         <textarea id="channelMsg" placeholder="اكتب الرسالة هنا..."></textarea>
-        <button onclick="sendToChannel()">إرسال للروم</button>
+        <button id="sendChannelBtn" type="button">إرسال للروم</button>
         <div id="channelStatus" class="status"></div>
       </div>
 
       <div class="card">
-        <h3>✉️ إرسال على الخاص (DM) لشخص أو أكتر</h3>
+        <h3>✉️ إرسال على الخاص (DM)</h3>
         <label>اختيار عضو سريع (اختياري)</label>
-        <select id="memberQuick" onchange="pickMember()">
+        <select id="memberQuick">
           <option value="">-- اختر عضو لإضافة ID بتاعه --</option>
         </select>
-        <label style="margin-top:10px;">IDs الأشخاص (أكتر من ID مفصول بفاصلة أو سطر جديد)</label>
+        <label style="margin-top:10px;">IDs الأشخاص</label>
         <textarea id="dmTargets" style="min-height:65px;" placeholder="123456789012345678, 987654321098765432"></textarea>
         <label style="margin-top:10px;">الرسالة</label>
         <textarea id="dmMsg" placeholder="السلام عليكم..."></textarea>
-        <label class="chk">
-          <input id="dmEmbed" type="checkbox" /> إرسال كـ Embed
-        </label>
-        <button onclick="sendDm()">إرسال على الخاص</button>
+        <label class="chk"><input id="dmEmbed" type="checkbox" /> إرسال كـ Embed</label>
+        <button id="sendDmBtn" type="button">إرسال على الخاص</button>
         <div id="dmStatus" class="status"></div>
       </div>
 
@@ -133,7 +120,7 @@
         <div class="row">
           <div>
             <label>نوع التذكرة</label>
-            <select id="ticketType" onchange="loadTicketTypeForm()">
+            <select id="ticketType">
               <option value="suggestion">اقتراح (suggestion)</option>
               <option value="partnership">شراكة (partnership)</option>
               <option value="mod">تقديم مود (mod)</option>
@@ -143,17 +130,17 @@
             </select>
           </div>
           <div>
-            <label>روم اللوج الخاص بالنوع (اختياري)</label>
+            <label>روم اللوج الخاص بالنوع (إشعار الفتح - اختياري)</label>
             <select id="ticketLogChannelId"></select>
           </div>
         </div>
 
         <div style="margin-top:14px;">
           <div class="role-head">
-            <label style="margin:0;">رولات الرؤية (تقدر تشوف وتكتب في التذكرة)</label>
+            <label style="margin:0;">رولات الرؤية</label>
             <div class="role-actions">
-              <button type="button" class="mini-btn" onclick="setAllRoles('viewRoleIds', true)">تحديد الكل</button>
-              <button type="button" class="mini-btn" onclick="setAllRoles('viewRoleIds', false)">إلغاء الكل</button>
+              <button type="button" class="mini-btn" data-role-action="all" data-target="viewRoleIds">تحديد الكل</button>
+              <button type="button" class="mini-btn" data-role-action="none" data-target="viewRoleIds">إلغاء الكل</button>
             </div>
           </div>
           <div id="viewRoleIds" class="role-box">جاري تحميل الرولات...</div>
@@ -161,10 +148,10 @@
 
         <div style="margin-top:14px;">
           <div class="role-head">
-            <label style="margin:0;">رولات الاستلام (تقدر تضغط زر استلام التذكرة)</label>
+            <label style="margin:0;">رولات الاستلام</label>
             <div class="role-actions">
-              <button type="button" class="mini-btn" onclick="setAllRoles('claimRoleIds', true)">تحديد الكل</button>
-              <button type="button" class="mini-btn" onclick="setAllRoles('claimRoleIds', false)">إلغاء الكل</button>
+              <button type="button" class="mini-btn" data-role-action="all" data-target="claimRoleIds">تحديد الكل</button>
+              <button type="button" class="mini-btn" data-role-action="none" data-target="claimRoleIds">إلغاء الكل</button>
             </div>
           </div>
           <div id="claimRoleIds" class="role-box">جاري تحميل الرولات...</div>
@@ -172,10 +159,10 @@
 
         <div style="margin-top:14px;">
           <div class="role-head">
-            <label style="margin:0;">رولات القفل (تقدر تقفل وتحفظ سجل التذكرة)</label>
+            <label style="margin:0;">رولات القفل</label>
             <div class="role-actions">
-              <button type="button" class="mini-btn" onclick="setAllRoles('closeRoleIds', true)">تحديد الكل</button>
-              <button type="button" class="mini-btn" onclick="setAllRoles('closeRoleIds', false)">إلغاء الكل</button>
+              <button type="button" class="mini-btn" data-role-action="all" data-target="closeRoleIds">تحديد الكل</button>
+              <button type="button" class="mini-btn" data-role-action="none" data-target="closeRoleIds">إلغاء الكل</button>
             </div>
           </div>
           <div id="closeRoleIds" class="role-box">جاري تحميل الرولات...</div>
@@ -183,20 +170,22 @@
 
         <div class="row" style="margin-top:14px;">
           <div>
-            <label>روم السجل (Transcript) الخاص بالنوع (اختياري)</label>
+            <label>روم السجل (Transcript - اختياري)</label>
             <select id="ticketTranscriptChannelId"></select>
           </div>
-          <div style="display:flex; flex-direction:column; justify-content:flex-end;">
-            <label class="chk">
-              <input id="allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها
-            </label>
+          <div style="display:flex; align-items:flex-end;">
+            <label class="chk"><input id="allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها</label>
           </div>
         </div>
 
-        <input id="allowOpenerClaim" type="checkbox" style="display:none;" />
-
-        <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
+        <button id="saveTicketBtn" type="button">حفظ إعدادات نوع التذكرة</button>
         <div id="ticketStatus" class="status"></div>
+      </div>
+
+      <div class="card">
+        <h3>💬 التذاكر المفتوحة والمحادثات</h3>
+        <div id="ticketsLive">لا توجد تذاكر حالياً.</div>
+        <div id="ticketChatViewer" class="chat-box">اختر تذكرة لعرض المحادثة.</div>
       </div>
 
       <div class="card">
@@ -205,307 +194,304 @@
       </div>
     </div>
 
+    <div id="panel-channels" class="tab-panel">
+      <div class="card">
+        <h3>إنشاء روم جديد</h3>
+        <div class="row">
+          <input id="newChannelName" type="text" placeholder="اسم الروم" />
+          <select id="newChannelType">
+            <option value="0">نصي (Text)</option>
+            <option value="2">صوتي (Voice)</option>
+          </select>
+        </div>
+        <button id="createChannelBtn" type="button">إنشاء الروم</button>
+
+        <hr style="border-color:#30363d;margin:20px 0" />
+        <h3>حذف روم</h3>
+        <select id="deleteChannelId"></select>
+        <button id="deleteChannelBtn" class="danger" type="button">حذف الروم المحدد</button>
+      </div>
+    </div>
+
+    <div id="panel-roles" class="tab-panel">
+      <div class="card">
+        <h3>إسناد / إزالة رول</h3>
+        <div class="row">
+          <select id="roleMemberId"></select>
+          <select id="roleId"></select>
+        </div>
+        <div class="row">
+          <button id="addRoleBtn" type="button">إضافة الرول</button>
+          <button id="removeRoleBtn" class="danger" type="button">إزالة الرول</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-mod" class="tab-panel">
+      <div class="card">
+        <h3>إجراء إداري على عضو</h3>
+        <div class="row">
+          <select id="modMemberId"></select>
+          <select id="modAction">
+            <option value="timeout">Timeout</option>
+            <option value="kick">Kick</option>
+            <option value="ban">Ban</option>
+          </select>
+        </div>
+        <div class="row">
+          <input id="modMinutes" type="number" value="10" placeholder="مدة التايم أوت بالدقائق" />
+          <input id="modReason" type="text" placeholder="السبب" />
+        </div>
+        <button id="runModBtn" class="danger" type="button">تنفيذ الإجراء</button>
+
+        <hr style="border-color:#30363d;margin:20px 0" />
+        <h3>قنوات اللوجات</h3>
+        <div class="row">
+          <div><label>Points Log</label><select id="cfg_pointsLogChannelId"></select></div>
+          <div><label>Ban Log</label><select id="cfg_banLogChannelId"></select></div>
+          <div><label>Warn Log</label><select id="cfg_warnLogChannelId"></select></div>
+          <div><label>Soft Warn Log</label><select id="cfg_softWarnLogChannelId"></select></div>
+          <div><label>Mod Log</label><select id="cfg_modLogChannelId"></select></div>
+          <div><label>AI Channel</label><select id="cfg_aiChannelId"></select></div>
+        </div>
+        <button id="saveConfigBtn" type="button">حفظ إعدادات اللوجات</button>
+      </div>
+    </div>
+
     <div class="card">
       <h3>🔐 رمز الدخول (Dashboard Token)</h3>
       <label>الباسورد / التوكن الخاص باللوحة</label>
-      <input id="token" type="password" placeholder="حط الباسورد بتاعك هنا..." oninput="saveToken()" />
-      <button onclick="saveToken(); loadOverview();">حفظ وتحديث</button>
+      <input id="token" type="password" placeholder="حط الباسورد بتاعك هنا..." />
+      <button id="saveTokenBtn" type="button">حفظ وتحديث</button>
+      <h3>النتيجة / السجل</h3>
+      <pre id="out">جاهز...</pre>
     </div>
   </div>
 
   <script>
-    const tokenStorageKey = 'matrix_dashboard_token';
-    const legacyTokenKey = 'DASHBOARD_TOKEN';
     const tokenInput = document.getElementById('token');
-    tokenInput.value =
-      localStorage.getItem(tokenStorageKey) ||
-      localStorage.getItem(legacyTokenKey) ||
-      '';
-
+    tokenInput.value = localStorage.getItem('matrix_dashboard_token') || localStorage.getItem('DASHBOARD_TOKEN') || '';
+    const logKeys = ['pointsLogChannelId','banLogChannelId','warnLogChannelId','softWarnLogChannelId','modLogChannelId','aiChannelId'];
     let ticketTypesState = {};
-    let guildRolesCache = [];
 
-    function escapeHtml(value = '') {
-      return String(value)
-        .replace(/&/g, '&')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/"/g, '"')
-        .replace(/'/g, ''');
-    }
-
-    function saveToken() {
-      const val = tokenInput.value.trim();
-      if (val) {
-        localStorage.setItem(tokenStorageKey, val);
-        localStorage.setItem(legacyTokenKey, val);
-      } else {
-        localStorage.removeItem(tokenStorageKey);
-        localStorage.removeItem(legacyTokenKey);
-      }
-    }
-
+    const out = (data) => { document.getElementById('out').textContent = JSON.stringify(data, null, 2); };
+    const escapeHtml = (v = '') => String(v).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"').replace(/'/g,''');
     const headers = () => {
       const t = tokenInput.value.trim();
-      return t
-        ? { 'Content-Type': 'application/json', 'x-dashboard-token': t }
-        : { 'Content-Type': 'application/json' };
+      return t ? { 'Content-Type': 'application/json', 'x-dashboard-token': t } : { 'Content-Type': 'application/json' };
     };
 
-    function switchTab(name) {
-      document.querySelectorAll('.tabs button').forEach(btn => btn.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
-      document.getElementById('tabBtn-' + name)?.classList.add('active');
-      document.getElementById('panel-' + name)?.classList.add('active');
-      if (name === 'tickets') {
-        loadTicketsData();
+    function saveToken() {
+      const t = tokenInput.value.trim();
+      if (t) {
+        localStorage.setItem('matrix_dashboard_token', t);
+        localStorage.setItem('DASHBOARD_TOKEN', t);
+      } else {
+        localStorage.removeItem('matrix_dashboard_token');
+        localStorage.removeItem('DASHBOARD_TOKEN');
       }
     }
 
-    function renderRoleBoxes(roles) {
-      guildRolesCache = Array.isArray(roles) ? roles : [];
-      const containers = ['viewRoleIds', 'claimRoleIds', 'closeRoleIds'];
+    function switchTab(name) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+      if (name === 'tickets') loadTicketsData();
+    }
 
-      if (!guildRolesCache.length) {
-        containers.forEach(id => {
-          document.getElementById(id).innerHTML = '<div style="color:#8b949e;font-size:13px;">لا توجد رولات متاحة.</div>';
-        });
-        return;
-      }
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
 
-      containers.forEach(containerId => {
-        const box = document.getElementById(containerId);
-        box.innerHTML = guildRolesCache.map(role => {
-          const color = role.color && role.color !== '#000000' ? role.color : '#8b5cf6';
-          return `
-            <label class="role-item">
-              <input type="checkbox" data-role-group="${containerId}" value="${escapeHtml(role.id)}" />
-              <span class="role-dot" style="background:${escapeHtml(color)};"></span>
-              <span>${escapeHtml(role.name)}</span>
-            </label>
-          `;
-        }).join('');
+    document.querySelectorAll('[data-role-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const checked = btn.dataset.roleAction === 'all';
+        document.querySelectorAll('#' + btn.dataset.target + ' input[type="checkbox"]').forEach(c => { c.checked = checked; });
       });
+    });
 
+    function renderRoleBoxes(roles) {
+      ['viewRoleIds', 'claimRoleIds', 'closeRoleIds'].forEach(id => {
+        const box = document.getElementById(id);
+        box.innerHTML = (roles || []).map(r => {
+          const color = r.color && r.color !== '#000000' ? r.color : '#8b5cf6';
+          return `<label class="role-item"><input type="checkbox" value="${escapeHtml(r.id)}" /><span class="role-dot" style="background:${escapeHtml(color)}"></span><span>${escapeHtml(r.name)}</span></label>`;
+        }).join('') || '<div style="color:#8b949e;font-size:13px;">لا توجد رولات.</div>';
+      });
       loadTicketTypeForm();
     }
 
-    function setRoleGroupSelection(containerId, roleIds = []) {
-      const selected = new Set((roleIds || []).map(String));
-      const box = document.getElementById(containerId);
-      if (!box) return;
-      box.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-        chk.checked = selected.has(String(chk.value));
-      });
+    function setCheckedRoles(id, ids = []) {
+      const set = new Set((ids || []).map(String));
+      document.querySelectorAll('#' + id + ' input[type="checkbox"]').forEach(c => { c.checked = set.has(String(c.value)); });
     }
 
-    function getRoleGroupSelection(containerId) {
-      const box = document.getElementById(containerId);
-      if (!box) return [];
-      return [...box.querySelectorAll('input[type="checkbox"]:checked')].map(chk => String(chk.value));
-    }
-
-    function setAllRoles(containerId, checked) {
-      const box = document.getElementById(containerId);
-      if (!box) return;
-      box.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-        chk.checked = Boolean(checked);
-      });
+    function getCheckedRoles(id) {
+      return [...document.querySelectorAll('#' + id + ' input[type="checkbox"]:checked')].map(c => c.value);
     }
 
     function loadTicketTypeForm() {
-      const typeKey = document.getElementById('ticketType').value;
-      const cfg = ticketTypesState[typeKey] || {};
-      setRoleGroupSelection('viewRoleIds', cfg.viewRoleIds || []);
-      setRoleGroupSelection('claimRoleIds', cfg.claimRoleIds || []);
-      setRoleGroupSelection('closeRoleIds', cfg.closeRoleIds || []);
+      const cfg = ticketTypesState[document.getElementById('ticketType').value] || {};
+      setCheckedRoles('viewRoleIds', cfg.viewRoleIds || []);
+      setCheckedRoles('claimRoleIds', cfg.claimRoleIds || []);
+      setCheckedRoles('closeRoleIds', cfg.closeRoleIds || []);
       document.getElementById('ticketLogChannelId').value = cfg.logChannelId || '';
       document.getElementById('ticketTranscriptChannelId').value = cfg.transcriptChannelId || '';
-      document.getElementById('allowOpenerClaim').checked = false;
       document.getElementById('allowOpenerClose').checked = Boolean(cfg.allowOpenerClose);
+    }
+
+    async function inspectTicketMessages(ticketId) {
+      const box = document.getElementById('ticketChatViewer');
+      box.textContent = 'جاري تحميل المحادثة...';
+      const r = await fetch('/api/tickets/' + encodeURIComponent(ticketId) + '/messages', { headers: headers() }).then(x => x.json());
+      if (!r.ok) { box.textContent = r.error || 'تعذر تحميل المحادثة'; return; }
+      const msgs = r.messages || [];
+      box.innerHTML = msgs.length
+        ? msgs.map(m => `<div class="chat-msg"><b>${escapeHtml(m.authorTag || m.authorId || 'مستخدم')}</b>: ${escapeHtml(m.content || '(بدون نص)')}</div>`).join('')
+        : 'لا توجد رسائل مسجلة لهذه التذكرة.';
     }
 
     async function loadTicketsData() {
       const statusEl = document.getElementById('ticketStatus');
       try {
-        const [settingsRes, transcriptsRes] = await Promise.all([
-          fetch('/api/tickets/settings', { headers: headers() }),
-          fetch('/api/tickets/transcripts', { headers: headers() }),
+        const [sRes, tRes, lRes] = await Promise.all([
+          fetch('/api/tickets/settings', { headers: headers() }).then(r => r.json()),
+          fetch('/api/tickets/transcripts', { headers: headers() }).then(r => r.json()),
+          fetch('/api/tickets/live', { headers: headers() }).then(r => r.json()),
         ]);
+        if (sRes.ok) { ticketTypesState = sRes.types || {}; loadTicketTypeForm(); }
+        else { statusEl.className = 'status err'; statusEl.textContent = sRes.error || 'تحقق من التوكن'; }
 
-        const settingsData = await settingsRes.json();
-        if (!settingsRes.ok || !settingsData.ok) {
-          throw new Error(settingsData.error || `HTTP ${settingsRes.status}`);
-        }
-        ticketTypesState = settingsData.types || {};
-        loadTicketTypeForm();
+        const liveBox = document.getElementById('ticketsLive');
+        liveBox.innerHTML = (lRes.ok && lRes.items?.length)
+          ? lRes.items.map(t => `<div class="hist-item"><span><b>#${escapeHtml(String(t.number || t.id))}</b> — ${escapeHtml(t.typeLabel || t.type || 'تذكرة')} (${escapeHtml(t.status || 'open')})</span><button type="button" class="mini-btn" data-inspect="${escapeHtml(String(t.channelId || t.number || t.id))}">عرض المحادثة</button></div>`).join('')
+          : '<div class="hist-item">لا توجد تذاكر حالياً.</div>';
+        liveBox.querySelectorAll('[data-inspect]').forEach(b => b.addEventListener('click', () => inspectTicketMessages(b.dataset.inspect)));
 
-        const transcriptsData = await transcriptsRes.json();
-        const listBox = document.getElementById('ticketTranscripts');
-        const items = transcriptsRes.ok && Array.isArray(transcriptsData.items) ? transcriptsData.items : [];
-        if (!items.length) {
-          listBox.innerHTML = '<div class="hist-item">لا توجد سجلات محفوظة بعد.</div>';
-        } else {
-          listBox.innerHTML = items.map(item => {
-            const label = `#${escapeHtml(String(item.id))} — ${escapeHtml(item.typeLabel || 'تذكرة')} (${Number(item.messagesCount || 0)} رسالة)`;
-            return `<div class="hist-item"><span>${label}</span><a href="/tickets/${encodeURIComponent(item.id)}" target="_blank" rel="noreferrer">Review Ticket</a></div>`;
-          }).join('');
-        }
+        const trBox = document.getElementById('ticketTranscripts');
+        trBox.innerHTML = (tRes.ok && tRes.items?.length)
+          ? tRes.items.map(item => `<div class="hist-item"><span><b>#${escapeHtml(String(item.id))}</b> — ${escapeHtml(item.typeLabel || 'تذكرة')} (${Number(item.messagesCount || 0)} رسالة)</span><a href="/tickets/${encodeURIComponent(item.id)}" target="_blank" rel="noreferrer">Review Ticket</a></div>`).join('')
+          : '<div class="hist-item">لا توجد سجلات محفوظة بعد.</div>';
       } catch (e) {
         statusEl.className = 'status err';
-        statusEl.textContent = `❌ تعذر تحميل إعدادات التذاكر: ${e.message}`;
-      }
-    }
-
-    async function saveTicketSettings() {
-      const statusEl = document.getElementById('ticketStatus');
-      statusEl.className = 'status';
-      try {
-        const payload = {
-          typeKey: document.getElementById('ticketType').value,
-          viewRoleIds: getRoleGroupSelection('viewRoleIds'),
-          claimRoleIds: getRoleGroupSelection('claimRoleIds'),
-          closeRoleIds: getRoleGroupSelection('closeRoleIds'),
-          logChannelId: document.getElementById('ticketLogChannelId').value || null,
-          transcriptChannelId: document.getElementById('ticketTranscriptChannelId').value || null,
-          allowOpenerClaim: false,
-          allowOpenerClose: document.getElementById('allowOpenerClose').checked,
-        };
-
-        const res = await fetch('/api/tickets/settings', {
-          method: 'POST',
-          headers: headers(),
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-
-        ticketTypesState = data.types || ticketTypesState;
-        statusEl.textContent = `✅ تم حفظ إعدادات نوع التذكرة (${payload.typeKey}).`;
-      } catch (e) {
-        statusEl.className = 'status err';
-        statusEl.textContent = `❌ ${e.message}`;
+        statusEl.textContent = '❌ ' + e.message;
       }
     }
 
     async function loadOverview() {
-      const statusEl = document.getElementById('botStatus');
+      const statusInput = document.getElementById('botStatus');
       try {
-        const [res, mgRes] = await Promise.all([
+        const [ovRes, mgRes] = await Promise.all([
           fetch('/api/overview', { headers: headers() }),
-          fetch('/api/guild-management', { headers: headers() }).catch(() => null),
+          fetch('/api/guild-management', { headers: headers() }),
         ]);
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const ov = await ovRes.json();
+        const mg = await mgRes.json();
+        if (!ovRes.ok || !ov.ok) throw new Error(ov.error || 'HTTP ' + ovRes.status);
 
-        statusEl.value = `متصل: ${data.botTag} — ${data.guild.name}`;
-        const chSel = document.getElementById('channelSelect');
-        const channelOptions = data.channels
-          .map(c => `<option value="${escapeHtml(c.id)}">#${escapeHtml(c.name)}</option>`)
-          .join('');
-        chSel.innerHTML = channelOptions;
+        statusInput.value = `متصل: ${ov.botTag} — ${ov.guild.name}`;
+        const chOpts = (ov.channels || []).map(c => `<option value="${escapeHtml(c.id)}">#${escapeHtml(c.name)}</option>`).join('');
+        document.getElementById('channelSelect').innerHTML = chOpts;
 
-        const logOpts = '<option value="">-- الافتراضي --</option>' + channelOptions;
-        const prevLog = document.getElementById('ticketLogChannelId').value;
-        const prevTr = document.getElementById('ticketTranscriptChannelId').value;
-        document.getElementById('ticketLogChannelId').innerHTML = logOpts;
-        document.getElementById('ticketTranscriptChannelId').innerHTML = logOpts;
-        if (prevLog) document.getElementById('ticketLogChannelId').value = prevLog;
-        if (prevTr) document.getElementById('ticketTranscriptChannelId').value = prevTr;
+        const mOpts = '<option value="">-- اختر عضو --</option>' + (ov.members || []).map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`).join('');
+        document.getElementById('memberQuick').innerHTML = mOpts;
+        document.getElementById('roleMemberId').innerHTML = mOpts.replace('-- اختر عضو --', '-- عضو --');
+        document.getElementById('modMemberId').innerHTML = mOpts.replace('-- اختر عضو --', '-- عضو --');
 
-        const mSel = document.getElementById('memberQuick');
-        mSel.innerHTML = '<option value="">-- اختر عضو لإضافة ID بتاعه --</option>' +
-          data.members
-            .map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`)
-            .join('');
+        if (mgRes.ok && mg.ok) {
+          document.getElementById('roleId').innerHTML = (mg.roles || []).map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+          renderRoleBoxes(mg.roles || []);
 
-        if (mgRes && mgRes.ok) {
-          const mgData = await mgRes.json();
-          if (mgData.ok && Array.isArray(mgData.roles)) {
-            renderRoleBoxes(mgData.roles);
+          const textCh = (mg.channels || []).filter(c => c.type === 0);
+          const logOpts = '<option value="">-- الافتراضي --</option>' + textCh.map(c => `<option value="${escapeHtml(c.id)}">#${escapeHtml(c.name)}</option>`).join('');
+          document.getElementById('deleteChannelId').innerHTML = (mg.channels || []).map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.id)})</option>`).join('');
+          document.getElementById('ticketLogChannelId').innerHTML = logOpts;
+          document.getElementById('ticketTranscriptChannelId').innerHTML = logOpts;
+          for (const k of logKeys) {
+            const el = document.getElementById('cfg_' + k);
+            el.innerHTML = logOpts;
+            if (mg.config?.[k]) el.value = mg.config[k];
           }
         }
-
         await Promise.all([loadHistory(), loadTicketsData()]);
       } catch (e) {
-        statusEl.value = `خطأ: ${e.message}`;
-      }
-    }
-
-    function pickMember() {
-      const id = document.getElementById('memberQuick').value;
-      if (!id) return;
-      const box = document.getElementById('dmTargets');
-      const parts = box.value.split(/[\s,،\n]+/).map(s => s.trim()).filter(Boolean);
-      if (!parts.includes(id)) {
-        parts.push(id);
-        box.value = parts.join('\n');
-      }
-    }
-
-    async function sendToChannel() {
-      const el = document.getElementById('channelStatus');
-      el.className = 'status';
-      try {
-        const res = await fetch('/api/send-channel', {
-          method: 'POST',
-          headers: headers(),
-          body: JSON.stringify({
-            channelId: document.getElementById('channelSelect').value,
-            content: document.getElementById('channelMsg').value,
-            embedTitle: document.getElementById('embedTitle').value.trim(),
-            embedColor: document.getElementById('embedColor').value.trim(),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        el.textContent = '✅ تم إرسال الرسالة بنجاح.';
-        await loadHistory();
-      } catch (e) {
-        el.className = 'status err';
-        el.textContent = `❌ ${e.message}`;
-      }
-    }
-
-    async function sendDm() {
-      const el = document.getElementById('dmStatus');
-      el.className = 'status';
-      try {
-        const res = await fetch('/api/send-dm', {
-          method: 'POST',
-          headers: headers(),
-          body: JSON.stringify({
-            targets: document.getElementById('dmTargets').value,
-            content: document.getElementById('dmMsg').value,
-            asEmbed: document.getElementById('dmEmbed').checked,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        el.textContent = `✅ تم الإرسال لـ ${data.sentCount} وفشل ${data.failedCount}.`;
-        await loadHistory();
-      } catch (e) {
-        el.className = 'status err';
-        el.textContent = `❌ ${e.message}`;
+        statusInput.value = 'خطأ: ' + e.message;
+        out({ ok: false, error: e.message });
       }
     }
 
     async function loadHistory() {
-      const box = document.getElementById('history');
-      try {
-        const res = await fetch('/api/history', { headers: headers() });
-        const data = await res.json();
-        if (!res.ok || !data.ok) return;
-        box.innerHTML = (data.items || []).map(item => {
-          const dest = item.mode === 'channel'
-            ? `روم #${escapeHtml(item.channelName || item.channelId || '')}`
-            : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
-          return `<div class="hist-item"><span><strong>${dest}</strong> — ${escapeHtml(item.content || '')}</span></div>`;
-        }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
-      } catch {
-        // تجاهل خطأ التحديث الخلفي للسجل
-      }
+      const r = await fetch('/api/history', { headers: headers() }).then(x => x.json()).catch(() => null);
+      if (!r?.ok) return;
+      document.getElementById('history').innerHTML = (r.items || []).map(item => {
+        const dest = item.mode === 'channel' ? `روم #${escapeHtml(item.channelName || item.channelId || '')}` : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
+        return `<div class="hist-item"><span><strong>${dest}</strong> — ${escapeHtml(item.content || '')}</span></div>`;
+      }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
     }
+
+    document.getElementById('saveTokenBtn').addEventListener('click', () => { saveToken(); loadOverview(); });
+    document.getElementById('refreshBtn').addEventListener('click', loadOverview);
+    document.getElementById('ticketType').addEventListener('change', loadTicketTypeForm);
+    document.getElementById('memberQuick').addEventListener('change', e => {
+      if (!e.target.value) return;
+      const box = document.getElementById('dmTargets');
+      const parts = box.value.split(/[\s,،\n]+/).map(s => s.trim()).filter(Boolean);
+      if (!parts.includes(e.target.value)) { parts.push(e.target.value); box.value = parts.join('\n'); }
+    });
+    document.getElementById('sendChannelBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/send-channel', { method: 'POST', headers: headers(), body: JSON.stringify({ channelId: document.getElementById('channelSelect').value, content: document.getElementById('channelMsg').value, embedTitle: document.getElementById('embedTitle').value.trim(), embedColor: document.getElementById('embedColor').value.trim() }) }).then(x => x.json());
+      document.getElementById('channelStatus').className = r.ok ? 'status' : 'status err';
+      document.getElementById('channelStatus').textContent = r.ok ? '✅ تم الإرسال.' : '❌ ' + r.error;
+      out(r); loadHistory();
+    });
+    document.getElementById('sendDmBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/send-dm', { method: 'POST', headers: headers(), body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value, asEmbed: document.getElementById('dmEmbed').checked }) }).then(x => x.json());
+      document.getElementById('dmStatus').className = r.ok ? 'status' : 'status err';
+      document.getElementById('dmStatus').textContent = r.ok ? `✅ نجح ${r.sentCount} / فشل ${r.failedCount}` : '❌ ' + r.error;
+      out(r); loadHistory();
+    });
+    document.getElementById('saveTicketBtn').addEventListener('click', async () => {
+      const payload = {
+        typeKey: document.getElementById('ticketType').value,
+        viewRoleIds: getCheckedRoles('viewRoleIds'),
+        claimRoleIds: getCheckedRoles('claimRoleIds'),
+        closeRoleIds: getCheckedRoles('closeRoleIds'),
+        logChannelId: document.getElementById('ticketLogChannelId').value || null,
+        transcriptChannelId: document.getElementById('ticketTranscriptChannelId').value || null,
+        allowOpenerClaim: false,
+        allowOpenerClose: document.getElementById('allowOpenerClose').checked,
+      };
+      const r = await fetch('/api/tickets/settings', { method: 'POST', headers: headers(), body: JSON.stringify(payload) }).then(x => x.json());
+      if (r.ok) ticketTypesState = r.types || ticketTypesState;
+      document.getElementById('ticketStatus').className = r.ok ? 'status' : 'status err';
+      document.getElementById('ticketStatus').textContent = r.ok ? '✅ تم الحفظ.' : '❌ ' + r.error;
+      out(r);
+    });
+    document.getElementById('createChannelBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/channels/create', { method: 'POST', headers: headers(), body: JSON.stringify({ name: document.getElementById('newChannelName').value, type: Number(document.getElementById('newChannelType').value) }) }).then(x => x.json());
+      out(r); loadOverview();
+    });
+    document.getElementById('deleteChannelBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/channels/' + encodeURIComponent(document.getElementById('deleteChannelId').value), { method: 'DELETE', headers: headers() }).then(x => x.json());
+      out(r); loadOverview();
+    });
+    document.getElementById('addRoleBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/roles/toggle', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action: 'add' }) }).then(x => x.json());
+      out(r);
+    });
+    document.getElementById('removeRoleBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/roles/toggle', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action: 'remove' }) }).then(x => x.json());
+      out(r);
+    });
+    document.getElementById('runModBtn').addEventListener('click', async () => {
+      const r = await fetch('/api/moderation', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('modMemberId').value, action: document.getElementById('modAction').value, minutes: Number(document.getElementById('modMinutes').value || 10), reason: document.getElementById('modReason').value || 'Dashboard moderation' }) }).then(x => x.json());
+      out(r);
+    });
+    document.getElementById('saveConfigBtn').addEventListener('click', async () => {
+      const body = {};
+      for (const k of logKeys) body[k] = document.getElementById('cfg_' + k).value || null;
+      const r = await fetch('/api/guild-config', { method: 'POST', headers: headers(), body: JSON.stringify(body) }).then(x => x.json());
+      out(r);
+    });
 
     loadOverview();
   </script>
