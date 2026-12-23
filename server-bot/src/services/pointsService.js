@@ -1,16 +1,22 @@
 const RATING_POINTS_MAP = {
   5: 1,
   4: 1,
-  3: 0.5,
-  2: 0.5,
+  3: 0,
+  2: 0,
   1: 0,
 };
+
+function toWholeNumber(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.trunc(numeric);
+}
 
 export class PointsService {
   constructor(db, { voiceSecondsPerPoint = 3600, minRatingForPoint = 4 } = {}) {
     this.db = db;
-    this.voiceSecondsPerPoint = voiceSecondsPerPoint;
-    this.minRatingForPoint = minRatingForPoint;
+    this.voiceSecondsPerPoint = Math.max(1, toWholeNumber(voiceSecondsPerPoint) || 3600);
+    this.minRatingForPoint = toWholeNumber(minRatingForPoint) || 4;
   }
 
   getPointsForRating(rating) {
@@ -18,7 +24,7 @@ export class PointsService {
     if (!Number.isFinite(numeric) || numeric < this.minRatingForPoint) {
       return 0;
     }
-    return RATING_POINTS_MAP[numeric] ?? 0;
+    return toWholeNumber(RATING_POINTS_MAP[numeric] ?? 0);
   }
 
   async recordVoiceSeconds(guildId, userId, seconds, { dailyCapPoints = 12 } = {}) {
@@ -29,19 +35,21 @@ export class PointsService {
 
     return this.db.transaction(async (tx) => {
       const user = await tx.getOrCreateUserPoints(guildId, userId);
-      const totalSeconds = (Number(user?.voice_seconds_acc) || 0) + numericSeconds;
+      const totalSeconds = Math.max(0, toWholeNumber(user?.voice_seconds_acc) + numericSeconds);
       let earnedPoints = Math.floor(totalSeconds / this.voiceSecondsPerPoint);
       const remainderSeconds = totalSeconds % this.voiceSecondsPerPoint;
 
       await tx.updateVoiceAcc(guildId, userId, remainderSeconds);
 
-      let balance = Number(user?.balance) || 0;
+      let balance = Math.max(0, toWholeNumber(user?.balance));
+      const cap = Math.max(0, toWholeNumber(dailyCapPoints));
 
-      if (earnedPoints > 0 && dailyCapPoints > 0) {
-        const todayPoints = Number(
-          await tx.getTodayPointsBySource(guildId, userId, 'voice_hour')
-        ) || 0;
-        const remainingCap = Math.max(0, dailyCapPoints - todayPoints);
+      if (earnedPoints > 0 && cap > 0) {
+        const todayPoints = Math.max(
+          0,
+          toWholeNumber(await tx.getTodayPointsBySource(guildId, userId, 'voice_hour'))
+        );
+        const remainingCap = Math.max(0, cap - todayPoints);
         earnedPoints = Math.min(earnedPoints, remainingCap);
       }
 
@@ -54,7 +62,7 @@ export class PointsService {
           delta: earnedPoints,
           source: 'voice_hour',
           referenceId: `voice:${guildId}:${userId}:${Date.now()}`,
-          reason: `اكتساب ${earnedPoints} نقطة من التواجد الصوتي`,
+          reason: `اكتساب ${earnedPoints} نقطة من التواجد الصوتي (ساعة لكل نقطة)`,
         });
       }
 
@@ -66,7 +74,7 @@ export class PointsService {
     const numericRating = Number(rating);
     const pointsToAward =
       points !== null && Number.isFinite(Number(points))
-        ? Number(points)
+        ? Math.max(0, toWholeNumber(points))
         : this.getPointsForRating(numericRating);
 
     if (!guildId || !ticketId || !staffId || numericRating < this.minRatingForPoint || pointsToAward <= 0) {
@@ -82,14 +90,14 @@ export class PointsService {
         return {
           awarded: false,
           points: 0,
-          balance: Number(existing?.balance) || 0,
+          balance: Math.max(0, toWholeNumber(existing?.balance)),
           reason: 'تم احتساب نقطة هذا التيكيت مسبقاً',
         };
       }
 
       const user = await tx.getOrCreateUserPoints(guildId, staffId);
       await tx.incrementBalance(guildId, staffId, pointsToAward);
-      const balance = (Number(user?.balance) || 0) + pointsToAward;
+      const balance = Math.max(0, toWholeNumber(user?.balance)) + pointsToAward;
 
       await tx.insertTransaction({
         guildId,
@@ -105,14 +113,14 @@ export class PointsService {
   }
 
   async adjustPoints({ guildId, userId, delta, reason, actorId }) {
-    const amount = Number(delta);
-    if (!Number.isFinite(amount) || amount === 0) {
-      throw new Error('يجب أن يكون مقدار التعديل رقماً لا يساوي صفر');
+    const amount = toWholeNumber(delta);
+    if (amount === 0) {
+      throw new Error('يجب أن يكون مقدار التعديل رقماً صحيحاً لا يساوي صفر');
     }
 
     return this.db.transaction(async (tx) => {
       const user = await tx.getOrCreateUserPoints(guildId, userId);
-      const currentBalance = Number(user?.balance) || 0;
+      const currentBalance = Math.max(0, toWholeNumber(user?.balance));
       const nextBalance = Math.max(0, currentBalance + amount);
       const actualDelta = nextBalance - currentBalance;
 
