@@ -13,22 +13,21 @@ import { loadStore, saveStore } from '../services/store.js';
 import * as vacationCmd from './vacation.js';
 
 const PURPLE_ACCENT = 0x8b5cf6;
+const RULES_ACCENT = 0xf1c40f;
 const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
 
 const RULES_EMBED_TEXT = [
-  '# 📜 قوانين السيرفر',
+  'الالتزام بالنظام واجب على الجميع.',
   '',
-  '## الالتزام بالنظام واجب على الجميع',
+  '**1. الاحترام:** الاحترام المتبادل ومنع الإساءة أو الاستفزاز. •',
   '',
-  '# 1. الاحترام المتبادل ومنع الإساءة أو الاستفزاز.',
+  '**2. الروابط والسبام:** ممنوع السبام أو نشر الروابط المشبوهة خارج القنوات المخصصة. •',
   '',
-  '# 2. ممنوع السبام أو نشر الروابط المشبوهة خارج القنوات المخصصة.',
+  '**3. التذاكر والخاص:** الالتزام بفتح تيكيت للمشاكل والطلبات وعدم إزعاج الإدارة في الخاص. •',
   '',
-  '# 3. الالتزام بفتح تيكيت للمشاكل والطلبات وعدم إزعاج الإدارة في الخاص.',
+  '**4. الرومات الصوتية:** في الرومات الصوتية يُمنع التلاعب أو الإزعاج أو استغلال الصلاحيات. •',
   '',
-  '# 4. في الرومات الصوتية: يُمنع التلاعب أو الإزعاج أو استغلال الصلاحيات.',
-  '',
-  '# 5. القرار الإداري يُنفذ أولاً، والاعتراض يكون عبر القنوات الرسمية.',
+  '**5. القرارات الإدارية:** القرار الإداري يُنفذ أولاً، والاعتراض يكون عبر القنوات الرسمية. •',
 ].join('\n');
 
 // تعريف الرولات المطلوبة (استبدل الأسماء بـ IDs حقيقية لو عندك لتأكيد الإسناد 100%)
@@ -127,7 +126,7 @@ export const data = new SlashCommandBuilder()
       .addBooleanOption((opt) =>
         opt
           .setName('include_rules')
-          .setDescription('إرسال قوانين السيرفر بتنسيق بنفسجي (الافتراضي: نعم)')
+          .setDescription('إرسال قوانين السيرفر بالستايل الجديد (الافتراضي: نعم)')
           .setRequired(false)
       )
   )
@@ -328,9 +327,17 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
 }
 
 async function publishRules(channel) {
+  const guildIcon = channel.guild?.iconURL({ extension: 'png', size: 128 }) || null;
   const embed = new EmbedBuilder()
-    .setColor(PURPLE_ACCENT)
-    .setDescription(RULES_EMBED_TEXT);
+    .setColor(RULES_ACCENT)
+    .setAuthor({
+      name: '📜 | Rules • server',
+      ...(guildIcon ? { iconURL: guildIcon } : {}),
+    })
+    .setDescription(RULES_EMBED_TEXT)
+    .setFooter({ text: 'By : Owner   •   To : @everyone' })
+    .setTimestamp();
+
   if (RULES_BANNER_URL) embed.setImage(RULES_BANNER_URL);
   await channel.send({ embeds: [embed] });
 }
