@@ -9,6 +9,8 @@ import { sendPointsLog } from '../services/pointsLogger.js';
 
 const BANNER_URL = process.env.POINTS_BANNER_URL || process.env.BANNER_URL || '';
 const PURPLE_ACCENT = 0x8b5cf6;
+const VOICE_SECONDS_PER_HOUR = 3600;
+const VOICE_POINTS_PER_HOUR = 1;
 
 export const data = new SlashCommandBuilder()
   .setName('points')
@@ -42,7 +44,11 @@ export const data = new SlashCommandBuilder()
         opt.setName('user').setDescription('العضو').setRequired(true)
       )
       .addNumberOption((opt) =>
-        opt.setName('amount').setDescription('عدد النقاط').setRequired(true)
+        opt
+          .setName('amount')
+          .setDescription('عدد النقاط (مثال: 1 أو 0.5)')
+          .setMinValue(0)
+          .setRequired(true)
       )
       .addStringOption((opt) =>
         opt.setName('reason').setDescription('السبب').setRequired(false)
@@ -56,7 +62,11 @@ export const data = new SlashCommandBuilder()
         opt.setName('user').setDescription('العضو').setRequired(true)
       )
       .addNumberOption((opt) =>
-        opt.setName('amount').setDescription('عدد النقاط').setRequired(true)
+        opt
+          .setName('amount')
+          .setDescription('عدد النقاط (مثال: 1 أو 0.5)')
+          .setMinValue(0)
+          .setRequired(true)
       )
       .addStringOption((opt) =>
         opt.setName('reason').setDescription('السبب').setRequired(false)
@@ -70,7 +80,11 @@ export const data = new SlashCommandBuilder()
         opt.setName('user').setDescription('العضو').setRequired(true)
       )
       .addNumberOption((opt) =>
-        opt.setName('amount').setDescription('الرصيد الجديد').setRequired(true)
+        opt
+          .setName('amount')
+          .setDescription('الرصيد الجديد (مثال: 2 أو 2.5)')
+          .setMinValue(0)
+          .setRequired(true)
       )
       .addStringOption((opt) =>
         opt.setName('reason').setDescription('السبب').setRequired(false)
@@ -96,6 +110,12 @@ function resolvePointsLogChannelId(guildId, contextChannelId) {
   );
 }
 
+function roundPoints(value) {
+  const n = Number(value || 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Number(n.toFixed(2)));
+}
+
 function getStoreUserPoints(guildId, userId) {
   const store = loadStore() || {};
   store.pointsUsers ??= {};
@@ -105,6 +125,8 @@ function getStoreUserPoints(guildId, userId) {
     user_id: userId,
     balance: 0,
     voice_seconds_acc: 0,
+    voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
+    voice_points_per_unit: VOICE_POINTS_PER_HOUR,
   };
   return store.pointsUsers[key];
 }
@@ -115,7 +137,7 @@ function getStoreLeaderboard(guildId, limit) {
     (u) => String(u?.guild_id) === String(guildId)
   );
   return users
-    .sort((a, b) => Number(b?.balance || 0) - Number(a?.balance || 0))
+    .sort((a, b) => roundPoints(b?.balance) - roundPoints(a?.balance))
     .slice(0, limit);
 }
 
@@ -137,24 +159,30 @@ async function applyStoreBalanceMutation({
     user_id: userId,
     balance: 0,
     voice_seconds_acc: 0,
+    voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
+    voice_points_per_unit: VOICE_POINTS_PER_HOUR,
   };
 
-  const current = Number(store.pointsUsers[key].balance || 0);
+  const current = roundPoints(store.pointsUsers[key].balance);
+  const deltaAmount = roundPoints(amount);
   let earnedForLog = 0;
   let nextBalance = current;
 
   if (sub === 'add') {
-    earnedForLog = amount;
-    nextBalance = Number((current + amount).toFixed(2));
+    earnedForLog = deltaAmount;
+    nextBalance = roundPoints(current + deltaAmount);
   } else if (sub === 'remove') {
-    nextBalance = Math.max(0, Number((current - amount).toFixed(2)));
+    nextBalance = Math.max(0, roundPoints(current - deltaAmount));
     earnedForLog = Number((nextBalance - current).toFixed(2));
   } else if (sub === 'set') {
-    nextBalance = Number(amount.toFixed(2));
+    nextBalance = deltaAmount;
     earnedForLog = Number((nextBalance - current).toFixed(2));
   }
 
   store.pointsUsers[key].balance = nextBalance;
+  store.pointsUsers[key].voice_unit_seconds = VOICE_SECONDS_PER_HOUR;
+  store.pointsUsers[key].voice_points_per_unit = VOICE_POINTS_PER_HOUR;
+
   store.pointTransactions.push({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     guild_id: guildId,
@@ -163,6 +191,7 @@ async function applyStoreBalanceMutation({
     source: `admin_${sub}`,
     reference_id: `admin:${interactionId}`,
     reason,
+    voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
     created_at: new Date().toISOString(),
   });
 
@@ -190,15 +219,29 @@ export async function execute(interaction, context = {}) {
     const targetUser = interaction.options.getUser('user') || interaction.user;
     const row =
       typeof pointsService?.getOrCreateUserPoints === 'function'
-        ? await pointsService.getOrCreateUserPoints(guildId, targetUser.id)
+        ? await pointsService.getOrCreateUserPoints(guildId, targetUser.id, {
+            voiceUnitSeconds: VOICE_SECONDS_PER_HOUR,
+            voicePointsPerUnit: VOICE_POINTS_PER_HOUR,
+          })
         : getStoreUserPoints(guildId, targetUser.id);
-    const balance = Number(row?.balance || 0);
+
+    const balance = roundPoints(row?.balance);
+    const voiceSeconds = Math.max(
+      0,
+      Math.floor(Number(row?.voice_seconds_acc || 0))
+    );
+    const completedHours = Math.floor(voiceSeconds / VOICE_SECONDS_PER_HOUR);
+    const remainingMinutes = Math.floor(
+      (voiceSeconds % VOICE_SECONDS_PER_HOUR) / 60
+    );
 
     const embed = new EmbedBuilder()
       .setColor(PURPLE_ACCENT)
       .setTitle('💎 رصيد النقاط')
       .setDescription(
-        `**العضو:** <@${targetUser.id}>\n**الرصيد الحالي:** \`${balance}\` نقطة`
+        `**العضو:** <@${targetUser.id}>\n` +
+          `**الرصيد الحالي:** \`${balance}\` نقطة\n` +
+          `**وقت الصوت المحتسب:** \`${completedHours}\` ساعة و \`${remainingMinutes}\` دقيقة (1 نقطة لكل ساعة كاملة — تقييم التيكيت يقبل 0.5)`
       )
       .setTimestamp();
 
@@ -226,7 +269,7 @@ export async function execute(interaction, context = {}) {
 
     const lines = rows.map(
       (u, idx) =>
-        `**${idx + 1}.** <@${u.user_id}> — \`${Number(u.balance || 0)}\` نقطة`
+        `**${idx + 1}.** <@${u.user_id}> — \`${roundPoints(u.balance)}\` نقطة`
     );
 
     const embed = new EmbedBuilder()
@@ -255,7 +298,7 @@ export async function execute(interaction, context = {}) {
 
   if (!Number.isFinite(amount) || amount < 0) {
     return interaction.reply({
-      content: '❌ أدخل رقماً صحيحاً غير سالب.',
+      content: '❌ أدخل رقماً صحيحاً أو عشرياً غير سالب.',
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -265,23 +308,26 @@ export async function execute(interaction, context = {}) {
 
   if (typeof pointsService?.transaction === 'function') {
     await pointsService.transaction(async (tx) => {
-      const row = await tx.getOrCreateUserPoints(guildId, targetUser.id);
-      const current = Number(row?.balance || 0);
+      const row = await tx.getOrCreateUserPoints(guildId, targetUser.id, {
+        voiceUnitSeconds: VOICE_SECONDS_PER_HOUR,
+        voicePointsPerUnit: VOICE_POINTS_PER_HOUR,
+      });
+      const current = roundPoints(row?.balance);
 
       if (sub === 'add') {
-        earnedForLog = amount;
-        nextBalance = Number((current + amount).toFixed(2));
+        earnedForLog = roundPoints(amount);
+        nextBalance = roundPoints(current + earnedForLog);
         await tx.setBalance(guildId, targetUser.id, nextBalance);
         await tx.insertTransaction({
           guildId,
           userId: targetUser.id,
-          delta: amount,
+          delta: earnedForLog,
           source: 'admin_add',
           referenceId: `admin:${interaction.id}`,
           reason,
         });
       } else if (sub === 'remove') {
-        nextBalance = Math.max(0, Number((current - amount).toFixed(2)));
+        nextBalance = Math.max(0, roundPoints(current - amount));
         earnedForLog = Number((nextBalance - current).toFixed(2));
         await tx.setBalance(guildId, targetUser.id, nextBalance);
         await tx.insertTransaction({
@@ -293,7 +339,7 @@ export async function execute(interaction, context = {}) {
           reason,
         });
       } else if (sub === 'set') {
-        nextBalance = Number(amount.toFixed(2));
+        nextBalance = roundPoints(amount);
         earnedForLog = Number((nextBalance - current).toFixed(2));
         await tx.setBalance(guildId, targetUser.id, nextBalance);
         await tx.insertTransaction({
