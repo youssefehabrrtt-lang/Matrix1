@@ -70,6 +70,8 @@ const TICKET_TYPES = {
     emoji: '📣',
     description: 'افتح تذكرة للتحدث حول شكوى أو ملاحظة',
     welcomeNote: 'تفضل بشرح شكواك أو التحدث مباشرة مع الإدارة بسرية ووضوح.',
+    allowOpenerClaim: false,
+    allowOpenerClose: false,
   },
   support: {
     id: 'support',
@@ -84,6 +86,8 @@ const TICKET_TYPES = {
     emoji: '🏖️',
     description: 'تقديم طلب إجازة رسمي وتحديد السبب بانتظار الإدارة العليا',
     welcomeNote: 'يرجى توضيح سبب طلب الإجازة بوضوح وانتظار قرار الإدارة العليا.',
+    allowOpenerClaim: false,
+    allowOpenerClose: false,
   },
 };
 
@@ -136,21 +140,75 @@ function getStaffRoleId() {
   return getEnvValue('TICKET_STAFF_ROLE_ID', 'ticket_staff_role_id');
 }
 
-function getLogChannelId(guildId) {
+function getTicketTypeConfig(guildId, typeKey) {
   const store = loadStore() || {};
+  const guildCfg = store?.guildConfigs?.[guildId] || {};
+  const baseType = TICKET_TYPES[typeKey] || TICKET_TYPES.support;
+  const customType = guildCfg?.ticketSettings?.types?.[typeKey] || {};
+
+  const fallbackRoleIds = [
+    getStaffRoleId(),
+    guildCfg?.roleIds?.Owner,
+    guildCfg?.roleIds?.['Upper │ Management'],
+    guildCfg?.roleIds?.['MC │ Staff'],
+  ].filter(Boolean);
+
+  const normalizeIds = (arr) =>
+    Array.isArray(arr) ? arr.map(String).filter(Boolean) : [];
+
+  const viewRoleIds = normalizeIds(customType.viewRoleIds);
+  const claimRoleIds = normalizeIds(customType.claimRoleIds);
+  const closeRoleIds = normalizeIds(customType.closeRoleIds);
+
+  return {
+    viewRoleIds: viewRoleIds.length ? viewRoleIds : fallbackRoleIds,
+    claimRoleIds: claimRoleIds.length
+      ? claimRoleIds
+      : viewRoleIds.length
+        ? viewRoleIds
+        : fallbackRoleIds,
+    closeRoleIds: closeRoleIds.length
+      ? closeRoleIds
+      : claimRoleIds.length
+        ? claimRoleIds
+        : viewRoleIds.length
+          ? viewRoleIds
+          : fallbackRoleIds,
+    allowOpenerClaim:
+      typeof customType.allowOpenerClaim === 'boolean'
+        ? customType.allowOpenerClaim
+        : Boolean(baseType.allowOpenerClaim ?? false),
+    allowOpenerClose:
+      typeof customType.allowOpenerClose === 'boolean'
+        ? customType.allowOpenerClose
+        : Boolean(baseType.allowOpenerClose ?? false),
+    logChannelId: customType.logChannelId || null,
+    transcriptChannelId: customType.transcriptChannelId || null,
+  };
+}
+
+function getLogChannelId(guildId, typeKey = null) {
+  const store = loadStore() || {};
+  const cfg = store?.guildConfigs?.[guildId] || {};
+  const customLog = typeKey ? cfg?.ticketSettings?.types?.[typeKey]?.logChannelId : null;
   return (
-    store?.guildConfigs?.[guildId]?.ticketLogChannelId ||
+    customLog ||
+    cfg.ticketLogChannelId ||
     getEnvValue('TICKET_LOG_CHANNEL_ID', 'ticket_log_channel_id')
   );
 }
 
-function getTranscriptChannelId(guildId) {
+function getTranscriptChannelId(guildId, typeKey = null) {
   const store = loadStore() || {};
   const cfg = store?.guildConfigs?.[guildId] || {};
+  const customTranscript = typeKey
+    ? cfg?.ticketSettings?.types?.[typeKey]?.transcriptChannelId
+    : null;
   return (
+    customTranscript ||
     cfg.ticketTranscriptChannelId ||
     getEnvValue('TICKET_TRANSCRIPT_CHANNEL_ID', 'ticket_transcript_channel_id') ||
-    getLogChannelId(guildId)
+    getLogChannelId(guildId, typeKey)
   );
 }
 
@@ -188,16 +246,41 @@ function resolveTicketStaffId(ticketRecord) {
   );
 }
 
-function isStaff(member) {
+function hasAnyRole(member, roleIds = []) {
+  if (!member?.roles?.cache || !Array.isArray(roleIds) || !roleIds.length) return false;
+  return roleIds.some((id) => member.roles.cache.has(String(id)));
+}
+
+function isAdmin(member) {
   if (!member) return false;
-  if (
+  return Boolean(
     member.permissions?.has(PermissionFlagsBits.Administrator) ||
-    member.permissions?.has(PermissionFlagsBits.ManageChannels)
-  ) {
-    return true;
+      member.permissions?.has(PermissionFlagsBits.ManageChannels)
+  );
+}
+
+function canClaimTicket(member, ticketRecord) {
+  if (!member) return false;
+  const typeKey = ticketRecord?.type || 'support';
+  const cfg = getTicketTypeConfig(member.guild?.id || ticketRecord?.guildId, typeKey);
+
+  if (ticketRecord?.ownerId && member.id === ticketRecord.ownerId && !cfg.allowOpenerClaim) {
+    return false;
   }
-  const staffRoleId = getStaffRoleId();
-  return staffRoleId ? member.roles?.cache?.has(staffRoleId) : false;
+  if (isAdmin(member)) return true;
+  return hasAnyRole(member, cfg.claimRoleIds);
+}
+
+function canCloseTicket(member, ticketRecord) {
+  if (!member) return false;
+  const typeKey = ticketRecord?.type || 'support';
+  const cfg = getTicketTypeConfig(member.guild?.id || ticketRecord?.guildId, typeKey);
+
+  if (ticketRecord?.ownerId && member.id === ticketRecord.ownerId && !cfg.allowOpenerClose) {
+    return false;
+  }
+  if (isAdmin(member)) return true;
+  return hasAnyRole(member, cfg.closeRoleIds);
 }
 
 async function replyEphemeral(interaction, payload) {
@@ -270,24 +353,6 @@ function buildTicketControlRows(ticketRecord) {
   return [new ActionRowBuilder().addComponents(claimBtn, closeSaveBtn, deleteBtn)];
 }
 
-function buildRatingRows(guildId, ticketKey) {
-  const ratings = [5, 4, 3, 2, 1];
-  const buttons = ratings.map((score) =>
-    new ButtonBuilder()
-      .setCustomId(`ticket_rate_${score}_${guildId}_${ticketKey}`)
-      .setLabel(`${score}`)
-      .setEmoji('⭐')
-      .setStyle(
-        score >= 4
-          ? ButtonStyle.Success
-          : score >= 2
-            ? ButtonStyle.Primary
-            : ButtonStyle.Danger
-      )
-  );
-  return [new ActionRowBuilder().addComponents(buttons)];
-}
-
 function formatTicketStatus(status) {
   if (status === 'open') return 'تم فتح التذكرة (مفتوحة) 🟢';
   if (status === 'closed') return 'مغلقة 🟡';
@@ -347,32 +412,42 @@ function buildAllTicketsReport(tickets) {
   return { ordered, lines, attachment };
 }
 
-async function buildTranscriptAttachment(channel, ticketRecord) {
+async function collectTranscriptMessages(channel, ticketRecord) {
   const storedMessages = Array.isArray(ticketRecord?.messages) ? ticketRecord.messages : [];
-  let lines = [];
-
   if (storedMessages.length > 0) {
-    lines = storedMessages.map((msg) => {
-      const time = msg.timestamp ? new Date(msg.timestamp).toLocaleString('ar-EG') : '';
-      const attachments =
-        Array.isArray(msg.attachments) && msg.attachments.length
-          ? ` [مرفقات: ${msg.attachments.join(', ')}]`
-          : '';
-      return `[${time}] ${msg.authorTag || msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
-    });
-  } else {
-    const messages = await channel.messages.fetch({ limit: 100 });
-    const sorted = [...messages.values()].sort(
-      (a, b) => a.createdTimestamp - b.createdTimestamp
-    );
-    lines = sorted.map((msg) => {
-      const time = new Date(msg.createdTimestamp).toLocaleString('ar-EG');
-      const attachments = msg.attachments.size
-        ? ` [مرفقات: ${[...msg.attachments.values()].map((a) => a.url).join(', ')}]`
-        : '';
-      return `[${time}] ${msg.author?.tag ?? msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
-    });
+    return storedMessages.map((msg) => ({
+      authorId: msg.authorId || '',
+      authorTag: msg.authorTag || msg.authorId || 'مستخدم',
+      content: msg.content || '',
+      attachments: Array.isArray(msg.attachments) ? msg.attachments : [],
+      timestamp: msg.timestamp || new Date().toISOString(),
+    }));
   }
+
+  const messages = await channel.messages.fetch({ limit: 100 });
+  const sorted = [...messages.values()].sort(
+    (a, b) => a.createdTimestamp - b.createdTimestamp
+  );
+
+  return sorted.map((msg) => ({
+    authorId: msg.author?.id || '',
+    authorTag: msg.author?.tag || msg.authorId || 'مستخدم',
+    content: msg.content || '',
+    attachments: [...msg.attachments.values()].map((a) => a.url),
+    timestamp: new Date(msg.createdTimestamp).toISOString(),
+  }));
+}
+
+async function buildTranscriptAttachment(channel, ticketRecord, collectedMessages = null) {
+  const msgs = collectedMessages || (await collectTranscriptMessages(channel, ticketRecord));
+  const lines = msgs.map((msg) => {
+    const time = msg.timestamp ? new Date(msg.timestamp).toLocaleString('ar-EG') : '';
+    const attachments =
+      Array.isArray(msg.attachments) && msg.attachments.length
+        ? ` [مرفقات: ${msg.attachments.join(', ')}]`
+        : '';
+    return `[${time}] ${msg.authorTag || msg.authorId}: ${msg.content || '(بدون نص)'}${attachments}`;
+  });
 
   const staffId = resolveTicketStaffId(ticketRecord);
   const header = [
@@ -504,6 +579,50 @@ async function applyRatingPoints({
   return { awarded: true, points: pointsEarned, balance: nextBalance };
 }
 
+function buildTicketPermissionOverwrites(guild, clientUserId, openerId, typeKey) {
+  const cfg = getTicketTypeConfig(guild.id, typeKey);
+
+  const overwrites = [
+    {
+      id: guild.roles.everyone.id,
+      deny: [PermissionFlagsBits.ViewChannel],
+    },
+    {
+      id: openerId,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.EmbedLinks,
+      ],
+    },
+    {
+      id: clientUserId,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ManageChannels,
+        PermissionFlagsBits.ReadMessageHistory,
+      ],
+    },
+  ];
+
+  for (const roleId of cfg.viewRoleIds) {
+    overwrites.push({
+      id: roleId,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.AttachFiles,
+      ],
+    });
+  }
+
+  return overwrites;
+}
+
 export const data = new SlashCommandBuilder()
   .setName('ticket')
   .setDescription('إدارة نظام التذاكر')
@@ -595,45 +714,13 @@ async function createTicketChannel(interaction, typeKey) {
   const typeInfo = TICKET_TYPES[typeKey] || TICKET_TYPES.support;
   const ticketNumber = getNextTicketNumber();
   const channelName = `🎫ticket-${ticketNumber}`;
-  const staffRoleId = getStaffRoleId();
 
-  const permissionOverwrites = [
-    {
-      id: interaction.guild.roles.everyone.id,
-      deny: [PermissionFlagsBits.ViewChannel],
-    },
-    {
-      id: interaction.user.id,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.AttachFiles,
-        PermissionFlagsBits.EmbedLinks,
-      ],
-    },
-    {
-      id: interaction.client.user.id,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ManageChannels,
-        PermissionFlagsBits.ReadMessageHistory,
-      ],
-    },
-  ];
-
-  if (staffRoleId) {
-    permissionOverwrites.push({
-      id: staffRoleId,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.AttachFiles,
-      ],
-    });
-  }
+  const permissionOverwrites = buildTicketPermissionOverwrites(
+    interaction.guild,
+    interaction.client.user.id,
+    interaction.user.id,
+    typeInfo.id
+  );
 
   const ticketChannel = await interaction.guild.channels.create({
     name: channelName,
@@ -684,7 +771,7 @@ async function createTicketChannel(interaction, typeKey) {
     components: buildTicketControlRows(record),
   });
 
-  const logChannelId = getLogChannelId(interaction.guildId);
+  const logChannelId = getLogChannelId(interaction.guildId, typeInfo.id);
   if (logChannelId) {
     const logChannel = interaction.guild.channels.cache.get(logChannelId);
     if (logChannel?.isTextBased()) {
@@ -736,46 +823,14 @@ export async function handleComponent(interaction) {
       const reason = interaction.fields.getTextInputValue('vacation_reason_input')?.trim();
       const ticketNumber = getNextTicketNumber();
       const channelName = `🎫ticket-${ticketNumber}`;
-      const staffRoleId = getStaffRoleId();
-      const logChannelId = getLogChannelId(interaction.guildId);
+      const logChannelId = getLogChannelId(interaction.guildId, 'vacation');
 
-      const permissionOverwrites = [
-        {
-          id: interaction.guild.roles.everyone.id,
-          deny: [PermissionFlagsBits.ViewChannel],
-        },
-        {
-          id: interaction.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory,
-            PermissionFlagsBits.AttachFiles,
-            PermissionFlagsBits.EmbedLinks,
-          ],
-        },
-        {
-          id: interaction.client.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ManageChannels,
-            PermissionFlagsBits.ReadMessageHistory,
-          ],
-        },
-      ];
-
-      if (staffRoleId) {
-        permissionOverwrites.push({
-          id: staffRoleId,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory,
-            PermissionFlagsBits.AttachFiles,
-          ],
-        });
-      }
+      const permissionOverwrites = buildTicketPermissionOverwrites(
+        interaction.guild,
+        interaction.client.user.id,
+        interaction.user.id,
+        'vacation'
+      );
 
       const ticketChannel = await interaction.guild.channels.create({
         name: channelName,
@@ -948,8 +1003,11 @@ export async function handleComponent(interaction) {
     const ticketRecord = getTicketByChannelId(interaction.channelId);
 
     if (interaction.customId === 'ticket_claim') {
-      if (!isStaff(interaction.member)) {
-        return replyEphemeral(interaction, '❌ هذا الزر مخصص للإدارة أو فريق الدعم فقط.');
+      if (!canClaimTicket(interaction.member, ticketRecord)) {
+        return replyEphemeral(
+          interaction,
+          '❌ لا تملك صلاحية استلام هذه التذكرة (غير مسموح لصاحب التذكرة أو لغير الرولات المحددة).'
+        );
       }
 
       if (ticketRecord?.claimedBy) {
@@ -992,59 +1050,85 @@ export async function handleComponent(interaction) {
     }
 
     if (interaction.customId === 'ticket_close_save') {
-      if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
-        return replyEphemeral(interaction, '❌ لا تملك صلاحية إغلاق هذه التذكرة.');
+      if (!canCloseTicket(interaction.member, ticketRecord)) {
+        return replyEphemeral(
+          interaction,
+          '❌ لا تملك صلاحية إغلاق هذه التذكرة (غير مسموح لصاحب التذكرة أو لغير الرولات المحددة).'
+        );
       }
 
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-      const attachment = await buildTranscriptAttachment(interaction.channel, ticketRecord);
+      const collectedMessages = await collectTranscriptMessages(interaction.channel, ticketRecord);
+      const attachment = await buildTranscriptAttachment(
+        interaction.channel,
+        ticketRecord,
+        collectedMessages
+      );
+
       const updatedRecord =
         updateTicketRecord(interaction.channelId, {
           status: 'closed',
           closedBy: interaction.user.id,
           closedByTag: interaction.user.tag,
           closedAt: new Date().toISOString(),
+          messages: collectedMessages,
         }) || ticketRecord;
 
       const staffIdForRating = resolveTicketStaffId(updatedRecord);
       const transcriptId = String(updatedRecord?.number ?? interaction.channelId);
 
-      // حفظ نسخة كاملة للسجل الأونلاين (تبقى حتى بعد حذف التشانل)
       const freshStore = loadStore() || {};
       freshStore.ticketTranscripts ??= {};
       freshStore.ticketTranscripts[transcriptId] = {
         ...(updatedRecord || {}),
         id: transcriptId,
-        channelId: interaction.channelId,
+        messages: collectedMessages,
         savedAt: new Date().toISOString(),
       };
       saveStore(freshStore);
 
-      const transcriptChannelId = getTranscriptChannelId(interaction.guildId);
-      const transcriptUrl = buildTicketTranscriptUrl(updatedRecord, transcriptId);
+      const transcriptChannelId = getTranscriptChannelId(
+        interaction.guildId,
+        updatedRecord?.type
+      );
+      const reviewUrl = buildTicketTranscriptUrl(updatedRecord, transcriptId);
 
       if (transcriptChannelId) {
         const transcriptChannel = interaction.guild.channels.cache.get(transcriptChannelId);
         if (transcriptChannel?.isTextBased()) {
-          const closeEmbed = new EmbedBuilder()
-            .setColor(0x2ecc71)
+          const logEmbed = new EmbedBuilder()
+            .setColor(getPanelColor())
             .setTitle(`💾 تم إغلاق وحفظ سجل التذكرة #${transcriptId}`)
             .setDescription(
               [
                 `**القسم:** ${updatedRecord?.typeLabel ?? 'تذكرة'}`,
                 `**صاحب التذكرة:** ${updatedRecord?.ownerId ? `<@${updatedRecord.ownerId}>` : 'غير معروف'}`,
                 `**المستلم:** ${staffIdForRating ? `<@${staffIdForRating}>` : 'لم تُستلم'}`,
-                `**أُغلقت بواسطة:** <@${interaction.user.id}>`,
-                transcriptUrl ? `🔗 [فتح السجل أونلاين](${transcriptUrl})` : null,
-              ]
-                .filter(Boolean)
-                .join('\n')
+                `**أغلقها:** <@${interaction.user.id}>`,
+                `**عدد الرسائل:** ${collectedMessages.length}`,
+              ].join('\n')
             )
             .setTimestamp();
 
+          const components = [];
+          if (reviewUrl) {
+            components.push(
+              new ActionRowBuilder().addComponents(
+                new ButtonBuilder()
+                  .setLabel('Review Ticket')
+                  .setStyle(ButtonStyle.Link)
+                  .setURL(reviewUrl)
+              )
+            );
+          }
+
           await transcriptChannel
-            .send({ embeds: [closeEmbed], files: [attachment] })
+            .send({
+              embeds: [logEmbed],
+              files: [attachment],
+              components,
+            })
             .catch(() => {});
         }
       }
@@ -1053,46 +1137,55 @@ export async function handleComponent(interaction) {
         const ownerUser = await interaction.client.users
           .fetch(updatedRecord.ownerId)
           .catch(() => null);
-
         if (ownerUser) {
           const ratingEmbed = new EmbedBuilder()
             .setColor(getPanelColor())
-            .setTitle(`⭐ قيّم تجربتك في التذكرة #${transcriptId}`)
+            .setTitle(`⭐ تقييم التذكرة #${transcriptId}`)
             .setDescription(
-              [
-                'تم إغلاق تذكرتك وحفظ سجلها.',
-                staffIdForRating ? `**المسؤول:** <@${staffIdForRating}>` : null,
-                'اختر تقييمك من **1 إلى 5** بالأسفل:',
-              ]
-                .filter(Boolean)
-                .join('\n')
+              `تم إغلاق تذكرتك في **${interaction.guild.name}**. يُرجى تقييم الخدمة من 1 إلى 5.`
             )
             .setImage(getRatingBannerUrl())
             .setTimestamp();
 
+          const ratingButtons = [5, 4, 3, 2, 1].map((score) =>
+            new ButtonBuilder()
+              .setCustomId(`ticket_rate_${score}_${interaction.guildId}_${transcriptId}`)
+              .setLabel(`${score}`)
+              .setEmoji('⭐')
+              .setStyle(
+                score >= 4
+                  ? ButtonStyle.Success
+                  : score >= 2
+                    ? ButtonStyle.Primary
+                    : ButtonStyle.Danger
+              )
+          );
+
           await ownerUser
             .send({
               embeds: [ratingEmbed],
-              components: buildRatingRows(interaction.guildId, transcriptId),
+              components: [new ActionRowBuilder().addComponents(ratingButtons)],
             })
             .catch(() => {});
         }
       }
 
       await interaction.editReply({
-        content: `✅ تم حفظ سجل التذكرة **#${transcriptId}** وإغلاقها.`,
-        files: [attachment],
+        content: `✅ تم حفظ السجل وإغلاق التذكرة #${transcriptId}. سيتم حذف الروم خلال 5 ثوانٍ.`,
       });
 
       setTimeout(() => {
-        interaction.channel?.delete('إغلاق وحفظ سجل التذكرة').catch(() => {});
-      }, 2500);
+        interaction.channel?.delete('تم إغلاق وحفظ التذكرة').catch(() => {});
+      }, 5000);
       return;
     }
 
     if (interaction.customId === 'ticket_delete_channel') {
-      if (!isStaff(interaction.member) && interaction.user.id !== ticketRecord?.ownerId) {
-        return replyEphemeral(interaction, '❌ لا تملك صلاحية حذف هذه التذكرة.');
+      if (!canCloseTicket(interaction.member, ticketRecord)) {
+        return replyEphemeral(
+          interaction,
+          '❌ لا تملك صلاحية حذف هذه التذكرة (غير مسموح لصاحب التذكرة أو لغير الرولات المحددة).'
+        );
       }
 
       updateTicketRecord(interaction.channelId, {
@@ -1101,14 +1194,12 @@ export async function handleComponent(interaction) {
         deletedAt: new Date().toISOString(),
       });
 
-      await replyEphemeral(interaction, '🔒 سيتم حذف هذا التشانل خلال لحظات...');
-      setTimeout(() => {
-        interaction.channel?.delete('حذف التذكرة نهائياً').catch(() => {});
-      }, 1500);
+      await replyEphemeral(interaction, '🔒 سيتم حذف التشانل الآن...');
+      await interaction.channel?.delete('إغلاق التشانل تماماً').catch(() => {});
       return;
     }
   } catch (err) {
     console.error('[TICKET COMPONENT ERROR]:', err);
-    return replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ العملية: ${err.message}`);
+    return replyEphemeral(interaction, `❌ حدث خطأ أثناء تنفيذ الإجراء: ${err.message}`);
   }
 }
