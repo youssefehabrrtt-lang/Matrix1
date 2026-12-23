@@ -582,11 +582,17 @@ async function applyRatingPoints({
 function buildTicketPermissionOverwrites(guild, clientUserId, openerId, typeKey) {
   const cfg = getTicketTypeConfig(guild.id, typeKey);
 
+  // إخفاء ومنع الكتابة/القراءة تماماً عن @everyone
   const overwrites = [
     {
       id: guild.roles.everyone.id,
-      deny: [PermissionFlagsBits.ViewChannel],
+      deny: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+      ],
     },
+    // صاحب التذكرة فقط (بالإضافة للرولات المحددة) يمكنه الرؤية والكتابة
     {
       id: openerId,
       allow: [
@@ -608,6 +614,7 @@ function buildTicketPermissionOverwrites(guild, clientUserId, openerId, typeKey)
     },
   ];
 
+  // الرولات المسموح لها برؤية التذكرة والكتابة فيها
   for (const roleId of cfg.viewRoleIds) {
     overwrites.push({
       id: roleId,
@@ -616,6 +623,7 @@ function buildTicketPermissionOverwrites(guild, clientUserId, openerId, typeKey)
         PermissionFlagsBits.SendMessages,
         PermissionFlagsBits.ReadMessageHistory,
         PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.EmbedLinks,
       ],
     });
   }
