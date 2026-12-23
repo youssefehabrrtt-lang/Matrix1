@@ -43,12 +43,17 @@ function parseUserIds(input) {
 }
 
 function escapeHtml(value = '') {
+  const amp = String.fromCharCode(38) + 'amp;';
+  const lt = String.fromCharCode(38) + 'lt;';
+  const gt = String.fromCharCode(38) + 'gt;';
+  const quot = String.fromCharCode(38) + 'quot;';
+  const apos = String.fromCharCode(38) + '#39;';
   return String(value)
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, ''');
+    .replace(/&/g, amp)
+    .replace(/</g, lt)
+    .replace(/>/g, gt)
+    .replace(/"/g, quot)
+    .replace(/'/g, apos);
 }
 
 export function startWebServer({ client } = {}) {
