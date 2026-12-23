@@ -6,7 +6,7 @@
   <title>تحكم البوت — لوحة السيرفر</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f1117; color: #e6edf3; margin: 0; padding: 24px; }
-    .wrap { max-width: 900px; margin: auto; display: grid; gap: 18px; }
+    .wrap { max-width: 960px; margin: auto; display: grid; gap: 18px; }
     .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 18px; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     label { display: block; font-size: 13px; color: #9da7b3; margin-bottom: 6px; }
@@ -17,9 +17,22 @@
     textarea { min-height: 95px; resize: vertical; }
     button { background: #8b5cf6; border: none; font-weight: 700; cursor: pointer; margin-top: 10px; }
     button:hover { opacity: 0.92; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tabs button { width: auto; margin-top: 0; padding: 9px 15px; background: #21262d; border: 1px solid #30363d; }
+    .tabs button.active { background: #8b5cf6; border-color: #8b5cf6; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: grid; gap: 18px; }
+    .chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #e6edf3; font-size: 14px; }
+    .chk input { width: auto; margin: 0; }
     .status { margin-top: 10px; font-size: 13px; white-space: pre-wrap; color: #7ee787; }
     .err { color: #ff7b72; }
-    .hist-item { border-top: 1px solid #21262d; padding: 10px 0; font-size: 13px; }
+    .hist-item { border-top: 1px solid #21262d; padding: 10px 0; font-size: 13px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+    .hist-item a { color: #58a6ff; text-decoration: none; font-weight: 700; white-space: nowrap; }
+    .roles-hint { font-size: 12px; color: #8b949e; margin-top: 6px; }
+    .roles-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip { background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+    .chip:hover { border-color: #8b5cf6; }
+    @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -32,51 +45,141 @@
           <input id="botStatus" type="text" readonly value="جاري التحميل..." />
         </div>
         <div style="display:flex; align-items:flex-end;">
-          <button onclick="loadOverview()" style="margin-top:0;">تحديث الرومات والأعضاء</button>
+          <button onclick="loadOverview()" style="margin-top:0;">تحديث الرومات والأعضاء والرولات</button>
         </div>
+      </div>
+
+      <div class="tabs" style="margin-top:14px;">
+        <button id="tabBtn-broadcast" class="active" onclick="switchTab('broadcast')">📢 الرسائل والخاص</button>
+        <button id="tabBtn-tickets" onclick="switchTab('tickets')">🎫 التذاكر (Tickets)</button>
       </div>
     </div>
 
-    <div class="card">
-      <h3>📢 إرسال رسالة في روم</h3>
-      <label>اختر الروم</label>
-      <select id="channelSelect"></select>
-      <div class="row" style="margin-top:10px;">
-        <div>
-          <label>عنوان Embed (اختياري)</label>
-          <input id="embedTitle" type="text" placeholder="مثال: إعلان إداري" />
+    <div id="panel-broadcast" class="tab-panel active">
+      <div class="card">
+        <h3>📢 إرسال رسالة في روم</h3>
+        <label>اختر الروم</label>
+        <select id="channelSelect"></select>
+        <div class="row" style="margin-top:10px;">
+          <div>
+            <label>عنوان Embed (اختياري)</label>
+            <input id="embedTitle" type="text" placeholder="مثال: إعلان إداري" />
+          </div>
+          <div>
+            <label>لون Embed (Hex)</label>
+            <input id="embedColor" type="text" value="8b5cf6" />
+          </div>
         </div>
-        <div>
-          <label>لون Embed (Hex)</label>
-          <input id="embedColor" type="text" value="8b5cf6" />
-        </div>
+        <label style="margin-top:10px;">النص (مثال: السلام عليكم)</label>
+        <textarea id="channelMsg" placeholder="اكتب الرسالة هنا..."></textarea>
+        <button onclick="sendToChannel()">إرسال للروم</button>
+        <div id="channelStatus" class="status"></div>
       </div>
-      <label style="margin-top:10px;">النص (مثال: السلام عليكم)</label>
-      <textarea id="channelMsg" placeholder="اكتب الرسالة هنا..."></textarea>
-      <button onclick="sendToChannel()">إرسال للروم</button>
-      <div id="channelStatus" class="status"></div>
+
+      <div class="card">
+        <h3>✉️ إرسال على الخاص (DM) لشخص أو أكتر</h3>
+        <label>اختيار عضو سريع (اختياري)</label>
+        <select id="memberQuick" onchange="pickMember()">
+          <option value="">-- اختر عضو لإضافة ID بتاعه --</option>
+        </select>
+        <label style="margin-top:10px;">IDs الأشخاص (أكتر من ID مفصول بفاصلة أو سطر جديد)</label>
+        <textarea id="dmTargets" style="min-height:65px;" placeholder="123456789012345678, 987654321098765432"></textarea>
+        <label style="margin-top:10px;">الرسالة</label>
+        <textarea id="dmMsg" placeholder="السلام عليكم..."></textarea>
+        <label class="chk">
+          <input id="dmEmbed" type="checkbox" /> إرسال كـ Embed
+        </label>
+        <button onclick="sendDm()">إرسال على الخاص</button>
+        <div id="dmStatus" class="status"></div>
+      </div>
+
+      <div class="card">
+        <h3>🕒 آخر الرسائل المرسلة</h3>
+        <div id="history"></div>
+      </div>
     </div>
 
-    <div class="card">
-      <h3>✉️ إرسال على الخاص (DM) لشخص أو أكتر</h3>
-      <label>اختيار عضو سريع (اختياري)</label>
-      <select id="memberQuick" onchange="pickMember()">
-        <option value="">-- اختر عضو لإضافة ID بتاعه --</option>
-      </select>
-      <label style="margin-top:10px;">IDs الأشخاص (أكتر من ID مفصول بفاصلة أو سطر جديد)</label>
-      <textarea id="dmTargets" style="min-height:65px;" placeholder="123456789012345678, 987654321098765432"></textarea>
-      <label style="margin-top:10px;">الرسالة</label>
-      <textarea id="dmMsg" placeholder="السلام عليكم..."></textarea>
-      <label style="margin-top:8px; display:flex; align-items:center; gap:8px;">
-        <input id="dmEmbed" type="checkbox" style="width:auto;" /> إرسال كـ Embed
-      </label>
-      <button onclick="sendDm()">إرسال على الخاص</button>
-      <div id="dmStatus" class="status"></div>
-    </div>
+    <div id="panel-tickets" class="tab-panel">
+      <div class="card">
+        <h3>🎫 إعدادات أنواع التذاكر (رولات الرؤية والاستلام والقفل)</h3>
+        <div class="row">
+          <div>
+            <label>نوع التذكرة</label>
+            <select id="ticketType" onchange="loadTicketTypeForm()">
+              <option value="suggestion">اقتراح (suggestion)</option>
+              <option value="partnership">شراكة (partnership)</option>
+              <option value="mod">تقديم مود (mod)</option>
+              <option value="ticket_team">تقديم على فريق التيكت (ticket_team)</option>
+              <option value="complaint">شكوى (complaint)</option>
+              <option value="support">دعم فني (support)</option>
+              <option value="vacation">إجازة (vacation)</option>
+            </select>
+          </div>
+          <div>
+            <label>إضافة رول سريع من السيرفر (اختياري)</label>
+            <select id="roleQuick" onchange="applyRoleQuick()">
+              <option value="">-- اختر رول لإضافته للحقل النشط --</option>
+            </select>
+          </div>
+        </div>
 
-    <div class="card">
-      <h3>🕒 آخر الرسائل المرسلة</h3>
-      <div id="history"></div>
+        <div class="row" style="margin-top:10px;">
+          <div>
+            <label>رولات الرؤية (View Role IDs)</label>
+            <input id="viewRoleIds" type="text" onfocus="activeRoleField='viewRoleIds'" placeholder="123456789012345678, ..." />
+          </div>
+          <div>
+            <label>رولات الاستلام (Claim Role IDs)</label>
+            <input id="claimRoleIds" type="text" onfocus="activeRoleField='claimRoleIds'" placeholder="123456789012345678, ..." />
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:10px;">
+          <div>
+            <label>رولات القفل (Close Role IDs)</label>
+            <input id="closeRoleIds" type="text" onfocus="activeRoleField='closeRoleIds'" placeholder="123456789012345678, ..." />
+          </div>
+          <div>
+            <label>تحديد الحقل المستهدف للإضافة السريعة</label>
+            <select id="targetRoleField" onchange="activeRoleField=this.value">
+              <option value="viewRoleIds">رولات الرؤية</option>
+              <option value="claimRoleIds">رولات الاستلام</option>
+              <option value="closeRoleIds">رولات القفل</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="roles-hint">اضغط على أي رول بالأسفل لإضافته مباشرة إلى الحقل المحدد:</div>
+        <div id="rolesChips" class="roles-chips"></div>
+
+        <div class="row" style="margin-top:12px;">
+          <div>
+            <label>روم اللوج الخاص بالنوع (اختياري)</label>
+            <select id="ticketLogChannelId"></select>
+          </div>
+          <div>
+            <label>روم السجل (Transcript) الخاص بالنوع (اختياري)</label>
+            <select id="ticketTranscriptChannelId"></select>
+          </div>
+        </div>
+
+        <div class="row">
+          <label class="chk">
+            <input id="allowOpenerClaim" type="checkbox" /> السماح لصاحب التذكرة باستلامها
+          </label>
+          <label class="chk">
+            <input id="allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها
+          </label>
+        </div>
+
+        <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
+        <div id="ticketStatus" class="status"></div>
+      </div>
+
+      <div class="card">
+        <h3>📄 سجلات التذاكر المحفوظة (Review Ticket)</h3>
+        <div id="ticketTranscripts">لا توجد سجلات محفوظة بعد.</div>
+      </div>
     </div>
 
     <div class="card">
@@ -89,8 +192,16 @@
 
   <script>
     const tokenStorageKey = 'matrix_dashboard_token';
+    const legacyTokenKey = 'DASHBOARD_TOKEN';
     const tokenInput = document.getElementById('token');
-    tokenInput.value = localStorage.getItem(tokenStorageKey) || '';
+    tokenInput.value =
+      localStorage.getItem(tokenStorageKey) ||
+      localStorage.getItem(legacyTokenKey) ||
+      '';
+
+    let ticketTypesState = {};
+    let guildRolesCache = [];
+    let activeRoleField = 'viewRoleIds';
 
     function escapeHtml(value = '') {
       return String(value)
@@ -105,8 +216,10 @@
       const val = tokenInput.value.trim();
       if (val) {
         localStorage.setItem(tokenStorageKey, val);
+        localStorage.setItem(legacyTokenKey, val);
       } else {
         localStorage.removeItem(tokenStorageKey);
+        localStorage.removeItem(legacyTokenKey);
       }
     }
 
@@ -117,18 +230,148 @@
         : { 'Content-Type': 'application/json' };
     };
 
+    function switchTab(name) {
+      document.querySelectorAll('.tabs button').forEach(btn => btn.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
+      document.getElementById('tabBtn-' + name)?.classList.add('active');
+      document.getElementById('panel-' + name)?.classList.add('active');
+      if (name === 'tickets') {
+        loadTicketsData();
+      }
+    }
+
+    function renderRoleOptions(roles) {
+      guildRolesCache = Array.isArray(roles) ? roles : [];
+      const sel = document.getElementById('roleQuick');
+      sel.innerHTML = '<option value="">-- اختر رول لإضافته للحقل النشط --</option>' +
+        guildRolesCache
+          .map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} (${escapeHtml(r.id)})</option>`)
+          .join('');
+
+      const chips = document.getElementById('rolesChips');
+      chips.innerHTML = guildRolesCache.slice(0, 40)
+        .map(r => `<span class="chip" onclick="appendRoleToField('${escapeHtml(r.id)}')">${escapeHtml(r.name)}</span>`)
+        .join('');
+    }
+
+    function appendRoleToField(roleId) {
+      if (!roleId) return;
+      const fieldId = document.getElementById('targetRoleField')?.value || activeRoleField || 'viewRoleIds';
+      const input = document.getElementById(fieldId);
+      if (!input) return;
+      const parts = input.value.split(/[\s,،\n]+/).map(s => s.trim()).filter(Boolean);
+      if (!parts.includes(roleId)) {
+        parts.push(roleId);
+        input.value = parts.join(', ');
+      }
+    }
+
+    function applyRoleQuick() {
+      const sel = document.getElementById('roleQuick');
+      if (!sel.value) return;
+      appendRoleToField(sel.value);
+      sel.value = '';
+    }
+
+    function loadTicketTypeForm() {
+      const typeKey = document.getElementById('ticketType').value;
+      const cfg = ticketTypesState[typeKey] || {};
+      document.getElementById('viewRoleIds').value = (cfg.viewRoleIds || []).join(', ');
+      document.getElementById('claimRoleIds').value = (cfg.claimRoleIds || []).join(', ');
+      document.getElementById('closeRoleIds').value = (cfg.closeRoleIds || []).join(', ');
+      document.getElementById('ticketLogChannelId').value = cfg.logChannelId || '';
+      document.getElementById('ticketTranscriptChannelId').value = cfg.transcriptChannelId || '';
+      document.getElementById('allowOpenerClaim').checked = Boolean(cfg.allowOpenerClaim);
+      document.getElementById('allowOpenerClose').checked = Boolean(cfg.allowOpenerClose);
+    }
+
+    async function loadTicketsData() {
+      const statusEl = document.getElementById('ticketStatus');
+      try {
+        const [settingsRes, transcriptsRes] = await Promise.all([
+          fetch('/api/tickets/settings', { headers: headers() }),
+          fetch('/api/tickets/transcripts', { headers: headers() }),
+        ]);
+
+        const settingsData = await settingsRes.json();
+        if (!settingsRes.ok || !settingsData.ok) {
+          throw new Error(settingsData.error || `HTTP ${settingsRes.status}`);
+        }
+        ticketTypesState = settingsData.types || {};
+        loadTicketTypeForm();
+
+        const transcriptsData = await transcriptsRes.json();
+        const listBox = document.getElementById('ticketTranscripts');
+        const items = transcriptsRes.ok && Array.isArray(transcriptsData.items) ? transcriptsData.items : [];
+        if (!items.length) {
+          listBox.innerHTML = '<div class="hist-item">لا توجد سجلات محفوظة بعد.</div>';
+        } else {
+          listBox.innerHTML = items.map(item => {
+            const label = `#${escapeHtml(String(item.id))} — ${escapeHtml(item.typeLabel || 'تذكرة')} (${Number(item.messagesCount || 0)} رسالة)`;
+            return `<div class="hist-item"><span>${label}</span><a href="/tickets/${encodeURIComponent(item.id)}" target="_blank" rel="noreferrer">Review Ticket</a></div>`;
+          }).join('');
+        }
+      } catch (e) {
+        statusEl.className = 'status err';
+        statusEl.textContent = `❌ تعذر تحميل إعدادات التذاكر: ${e.message}`;
+      }
+    }
+
+    async function saveTicketSettings() {
+      const statusEl = document.getElementById('ticketStatus');
+      statusEl.className = 'status';
+      try {
+        const payload = {
+          typeKey: document.getElementById('ticketType').value,
+          viewRoleIds: document.getElementById('viewRoleIds').value,
+          claimRoleIds: document.getElementById('claimRoleIds').value,
+          closeRoleIds: document.getElementById('closeRoleIds').value,
+          logChannelId: document.getElementById('ticketLogChannelId').value || null,
+          transcriptChannelId: document.getElementById('ticketTranscriptChannelId').value || null,
+          allowOpenerClaim: document.getElementById('allowOpenerClaim').checked,
+          allowOpenerClose: document.getElementById('allowOpenerClose').checked,
+        };
+
+        const res = await fetch('/api/tickets/settings', {
+          method: 'POST',
+          headers: headers(),
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+        ticketTypesState = data.types || ticketTypesState;
+        statusEl.textContent = `✅ تم حفظ إعدادات نوع التذكرة (${payload.typeKey}).`;
+      } catch (e) {
+        statusEl.className = 'status err';
+        statusEl.textContent = `❌ ${e.message}`;
+      }
+    }
+
     async function loadOverview() {
       const statusEl = document.getElementById('botStatus');
       try {
-        const res = await fetch('/api/overview', { headers: headers() });
+        const [res, mgRes] = await Promise.all([
+          fetch('/api/overview', { headers: headers() }),
+          fetch('/api/guild-management', { headers: headers() }).catch(() => null),
+        ]);
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         statusEl.value = `متصل: ${data.botTag} — ${data.guild.name}`;
         const chSel = document.getElementById('channelSelect');
-        chSel.innerHTML = data.channels
+        const channelOptions = data.channels
           .map(c => `<option value="${escapeHtml(c.id)}">#${escapeHtml(c.name)}</option>`)
           .join('');
+        chSel.innerHTML = channelOptions;
+
+        const logOpts = '<option value="">-- الافتراضي --</option>' + channelOptions;
+        const prevLog = document.getElementById('ticketLogChannelId').value;
+        const prevTr = document.getElementById('ticketTranscriptChannelId').value;
+        document.getElementById('ticketLogChannelId').innerHTML = logOpts;
+        document.getElementById('ticketTranscriptChannelId').innerHTML = logOpts;
+        if (prevLog) document.getElementById('ticketLogChannelId').value = prevLog;
+        if (prevTr) document.getElementById('ticketTranscriptChannelId').value = prevTr;
 
         const mSel = document.getElementById('memberQuick');
         mSel.innerHTML = '<option value="">-- اختر عضو لإضافة ID بتاعه --</option>' +
@@ -136,7 +379,14 @@
             .map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.displayName)} (${escapeHtml(m.id)})</option>`)
             .join('');
 
-        await loadHistory();
+        if (mgRes && mgRes.ok) {
+          const mgData = await mgRes.json();
+          if (mgData.ok && Array.isArray(mgData.roles)) {
+            renderRoleOptions(mgData.roles);
+          }
+        }
+
+        await Promise.all([loadHistory(), loadTicketsData()]);
       } catch (e) {
         statusEl.value = `خطأ: ${e.message}`;
       }
@@ -210,7 +460,7 @@
           const dest = item.mode === 'channel'
             ? `روم #${escapeHtml(item.channelName || item.channelId || '')}`
             : `خاص (${(item.targets || []).filter(t => t.ok).length} مستلم)`;
-          return `<div class="hist-item"><strong>${dest}</strong> — ${escapeHtml(item.content || '')}</div>`;
+          return `<div class="hist-item"><span><strong>${dest}</strong> — ${escapeHtml(item.content || '')}</span></div>`;
         }).join('') || '<div class="hist-item">لا يوجد سجل بعد.</div>';
       } catch {
         // تجاهل خطأ التحديث الخلفي للسجل
