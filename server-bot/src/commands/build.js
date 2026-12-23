@@ -127,7 +127,9 @@ export function buildWelcomePayload(member, refs = {}) {
   const guildName = guild?.name || 'Server';
   const rulesMention = refs.rulesChannelId ? `<#${refs.rulesChannelId}>` : '#rules';
   const chatMention = refs.chatChannelId ? `<#${refs.chatChannelId}>` : '#general';
-  const ticketMention = refs.vacationChannelId ? `<#${refs.vacationChannelId}>` : '#ticket';
+  const ticketOpenMention = refs.ticketOpenChannelId
+    ? `<#${refs.ticketOpenChannelId}>`
+    : '#ticket';
 
   const embed = new EmbedBuilder()
     .setColor(WELCOME_ACCENT)
@@ -141,13 +143,11 @@ export function buildWelcomePayload(member, refs = {}) {
       [
         `**${guildName}** في أهلاً بك <@${user.id}>`,
         'نورت السيرفر يا غالي ✨',
-        '',
         `say hi in ${chatMention}`,
         '',
         '📖 **مرشد السيرفر**',
-        `• القوانين: ${rulesMention}`,
-        `• الشات العام: ${chatMention}`,
-        `• التذاكر والطلبات: ${ticketMention}`,
+        `القوانين: ${rulesMention} • الشات العام: ${chatMention}`,
+        `فتح التذكرة: ${ticketOpenMention}`,
         '',
         `**WELCOME TO ${guildName}**`,
       ].join('\n')
@@ -287,6 +287,18 @@ function matchChannelRole(channelName, detected, categoryName = '') {
   if (!detected.rulesChannelId && (n.includes('rules') || n.includes('قواعد') || n.includes('قوانين'))) {
     detected.rulesChannelId = channelName;
     return 'rules';
+  }
+  if (
+    !detected.ticketOpenChannelId &&
+    (n.includes('فتح-تذكرة') || n.includes('open-ticket') || n.includes('ticket')) &&
+    !n.includes('log') &&
+    !n.includes('لوج') &&
+    !n.includes('سجل') &&
+    !n.includes('إدارة') &&
+    !n.includes('ادارة')
+  ) {
+    detected.ticketOpenChannelId = channelName;
+    return 'ticketOpen';
   }
   if (!detected.vacationChannelId && (n.includes('vacation') || n.includes('اجاز') || n.includes('إجاز'))) {
     detected.vacationChannelId = channelName;
@@ -646,6 +658,7 @@ export async function execute(interaction) {
     ...prevCfg,
     welcomeChannelId: channelsByRole.welcome?.id || prevCfg.welcomeChannelId || null,
     rulesChannelId: channelsByRole.rules?.id || prevCfg.rulesChannelId || null,
+    ticketOpenChannelId: channelsByRole.ticketOpen?.id || prevCfg.ticketOpenChannelId || null,
     vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
     chatChannelId: channelsByRole.chat?.id || prevCfg.chatChannelId || null,
     ticketLogChannelId: resolvedTicketLogId,
@@ -675,7 +688,7 @@ export async function execute(interaction) {
     await publishWelcome(channelsByRole.welcome, interaction.member, {
       rulesChannelId: channelsByRole.rules?.id,
       chatChannelId: channelsByRole.chat?.id,
-      vacationChannelId: channelsByRole.vacation?.id,
+      ticketOpenChannelId: channelsByRole.ticketOpen?.id,
     });
   }
   if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
@@ -689,6 +702,7 @@ export async function execute(interaction) {
     channelsByRole.rules
       ? `• القواعد: <#${channelsByRole.rules.id}> (${includeRules ? 'تم النشر' : 'تم التخطي'})`
       : null,
+    channelsByRole.ticketOpen ? `• فتح التذكرة: <#${channelsByRole.ticketOpen.id}>` : null,
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
     resolvedTicketLogId ? `• لوج التذاكر: <#${resolvedTicketLogId}>` : null,
     resolvedTicketTranscriptId ? `• سجل التذاكر: <#${resolvedTicketTranscriptId}>` : null,
