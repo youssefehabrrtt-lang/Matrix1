@@ -15,29 +15,12 @@ import * as vacationCmd from './vacation.js';
 const PURPLE_ACCENT = 0x8b5cf6;
 const RULES_ACCENT = 0xf1c40f;
 const WELCOME_ACCENT = 0x2b2d31;
-const SOCIAL_ACCENT = 0xf1c40f;
 
 const DEFAULT_WELCOME_BANNER_URL = '';
 
 const RULES_BANNER_URL = process.env.RULES_BANNER_URL || process.env.BANNER_URL || '';
 const WELCOME_BANNER_URL =
   process.env.WELCOME_BANNER_URL || process.env.BANNER_URL || DEFAULT_WELCOME_BANNER_URL;
-const SOCIAL_BANNER_URL = process.env.SOCIAL_BANNER_URL || process.env.BANNER_URL || '';
-
-const DEFAULT_LIVE_ACCOUNT_URL = 'https://kick.com/matrix332';
-const SOCIAL_LIVE_ACCOUNT_URL =
-  process.env.SOCIAL_LIVE_ACCOUNT_URL || process.env.KICK_LIVE_URL || DEFAULT_LIVE_ACCOUNT_URL;
-const SOCIAL_TIKTOK_URL = process.env.SOCIAL_TIKTOK_URL || '';
-const SOCIAL_LIVE_WEBHOOK_URL = process.env.SOCIAL_LIVE_WEBHOOK_URL || '';
-const SOCIAL_TIKTOK_WEBHOOK_URL = process.env.SOCIAL_TIKTOK_WEBHOOK_URL || '';
-const SOCIAL_ACCOUNT_WEBHOOK_URL = process.env.SOCIAL_ACCOUNT_WEBHOOK_URL || '';
-
-const SOCIAL_ACCOUNTS_TEXT =
-  process.env.SOCIAL_ACCOUNTS_TEXT ||
-  [
-    `• **Kick:** ${SOCIAL_LIVE_ACCOUNT_URL}`,
-    SOCIAL_TIKTOK_URL ? `• **TikTok:** ${SOCIAL_TIKTOK_URL}` : '• **TikTok:** في انتظار إضافة الرابط.',
-  ].join('\n');
 
 const RULES_EMBED_TEXT = [
   'الالتزام بالنظام واجب على الجميع.',
@@ -138,34 +121,12 @@ export function getLogChannelId(store, guildId, type) {
   return map[type] || map.mod || null;
 }
 
-export function buildLiveStreamPayload({ streamUrl, accountUrl, text } = {}) {
-  const targetUrl = streamUrl || accountUrl || SOCIAL_LIVE_ACCOUNT_URL || DEFAULT_LIVE_ACCOUNT_URL;
-  const heading = text || 'إحنا فاتحين دلوقتي';
-  const lines = [heading];
-  if (targetUrl) lines.push(targetUrl);
-
-  const embed = new EmbedBuilder()
-    .setColor(SOCIAL_ACCENT)
-    .setAuthor({ name: '🎬 | Live • Now' })
-    .setDescription(targetUrl ? `${heading}\n${targetUrl}` : heading)
-    .setTimestamp();
-
-  if (SOCIAL_BANNER_URL) embed.setImage(SOCIAL_BANNER_URL);
-
-  return {
-    content: `@everyone\n${lines.join('\n')}`,
-    embeds: [embed],
-    allowedMentions: { parse: ['everyone'] },
-  };
-}
-
 export function buildWelcomePayload(member, refs = {}) {
   const guild = member.guild;
   const user = member.user;
   const guildName = guild?.name || 'Server';
   const rulesMention = refs.rulesChannelId ? `<#${refs.rulesChannelId}>` : '#rules';
   const chatMention = refs.chatChannelId ? `<#${refs.chatChannelId}>` : '#general';
-  const feedMention = refs.liveChannelId ? `<#${refs.liveChannelId}>` : '#live-now';
   const ticketMention = refs.vacationChannelId ? `<#${refs.vacationChannelId}>` : '#ticket';
 
   const embed = new EmbedBuilder()
@@ -185,7 +146,6 @@ export function buildWelcomePayload(member, refs = {}) {
         '',
         '📖 **مرشد السيرفر**',
         `• القوانين: ${rulesMention}`,
-        `• البث والمنشورات: ${feedMention}`,
         `• الشات العام: ${chatMention}`,
         `• التذاكر والطلبات: ${ticketMention}`,
         '',
@@ -218,7 +178,7 @@ export function buildWelcomePayload(member, refs = {}) {
 
 export const everyoneCommandData = new SlashCommandBuilder()
   .setName('everyone')
-  .setDescription('إرسال إشعار مع @everyone (أو إشعار بث إحنا فاتحين دلوقتي)')
+  .setDescription('إرسال إشعار مع @everyone')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
   .addStringOption((opt) =>
     opt
@@ -229,20 +189,14 @@ export const everyoneCommandData = new SlashCommandBuilder()
   .addStringOption((opt) =>
     opt
       .setName('url')
-      .setDescription('رابط البث أو الحساب (الافتراضي: https://kick.com/matrix332)')
+      .setDescription('رابط البث أو الحساب (اختياري)')
       .setRequired(false)
   )
   .addChannelOption((opt) =>
     opt
       .setName('channel')
-      .setDescription('الروم المستهدف (الافتراضي: Live • Now أو الروم الحالي)')
+      .setDescription('الروم المستهدف (الافتراضي: الروم الحالي)')
       .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-      .setRequired(false)
-  )
-  .addBooleanOption((opt) =>
-    opt
-      .setName('live_mode')
-      .setDescription('تنسيق إشعار البث في Live • Now (الافتراضي: نعم)')
       .setRequired(false)
   );
 
@@ -250,16 +204,9 @@ export async function executeEveryoneCommand(interaction) {
   const guild = interaction.guild;
   if (!guild) return;
 
-  const store = loadStore() || {};
-  const cfg = store?.guildConfigs?.[guild.id] || {};
   const customMessage = interaction.options.getString('message')?.trim() || 'إحنا فاتحين دلوقتي';
   const url = interaction.options.getString('url')?.trim() || '';
-  const liveMode = interaction.options.getBoolean('live_mode') ?? true;
-
-  const targetChannel =
-    interaction.options.getChannel('channel') ||
-    (cfg.liveChannelId ? await guild.channels.fetch(cfg.liveChannelId).catch(() => null) : null) ||
-    interaction.channel;
+  const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
 
   if (!targetChannel || typeof targetChannel.send !== 'function') {
     return interaction.reply({
@@ -270,21 +217,11 @@ export async function executeEveryoneCommand(interaction) {
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-  if (liveMode) {
-    const payload = buildLiveStreamPayload({
-      streamUrl: url,
-      accountUrl: cfg.liveAccountUrl || SOCIAL_LIVE_ACCOUNT_URL,
-      text: customMessage,
-    });
-    await targetChannel.send(payload);
-  } else {
-    const resolvedUrl = url || cfg.liveAccountUrl || SOCIAL_LIVE_ACCOUNT_URL;
-    const body = resolvedUrl ? `${customMessage}\n${resolvedUrl}` : customMessage;
-    await targetChannel.send({
-      content: `@everyone\n${body}`,
-      allowedMentions: { parse: ['everyone'] },
-    });
-  }
+  const body = url ? `${customMessage}\n${url}` : customMessage;
+  await targetChannel.send({
+    content: `@everyone\n${body}`,
+    allowedMentions: { parse: ['everyone'] },
+  });
 
   await interaction.editReply({
     content: `✅ تم إرسال الإشعار مع @everyone في <#${targetChannel.id}>.`,
@@ -298,7 +235,7 @@ export const data = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName('run')
-      .setDescription('بناء السيرفر والرولات ونشر القواعد والترحيب والسوشيال واللوحات')
+      .setDescription('بناء السيرفر والرولات ونشر القواعد والترحيب واللوحات (بدون تذاكر أو شِفت)')
       .addBooleanOption((opt) =>
         opt
           .setName('include_rules')
@@ -309,12 +246,6 @@ export const data = new SlashCommandBuilder()
         opt
           .setName('include_welcome')
           .setDescription('إرسال لوحة الترحيب في روم الترحيب (الافتراضي: نعم)')
-          .setRequired(false)
-      )
-      .addBooleanOption((opt) =>
-        opt
-          .setName('include_social')
-          .setDescription('إرسال لوحات Social Media وتجهيز webhooks الإشعارات (الافتراضي: نعم)')
           .setRequired(false)
       )
   )
@@ -368,20 +299,6 @@ function matchChannelRole(channelName, detected, categoryName = '') {
   if (!detected.aiChannelId && (n.includes('ai') || n.includes('ذكاء'))) {
     detected.aiChannelId = channelName;
     return 'ai';
-  }
-
-  // رومات Social Media
-  if (!detected.liveChannelId && (n.includes('live') || n.includes('feed') || n.includes('بث'))) {
-    detected.liveChannelId = channelName;
-    return 'live';
-  }
-  if (!detected.tiktokChannelId && (n.includes('tiktok') || n.includes('تيك-توك') || n.includes('تيكتوك'))) {
-    detected.tiktokChannelId = channelName;
-    return 'tiktok';
-  }
-  if (!detected.accountChannelId && (n.includes('account') || n.includes('accounts') || n.includes('حساب'))) {
-    detected.accountChannelId = channelName;
-    return 'account';
   }
 
   // اللوجات المتخصصة أولاً قبل اللوج العام
@@ -512,7 +429,7 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
   const cleaned = String(query || '').trim();
   if (!cleaned) return null;
 
-  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/);
   if (idMatch) {
     return (
       guild.members.cache.get(idMatch[1]) ||
@@ -561,51 +478,6 @@ async function publishWelcome(channel, member, refs) {
   await channel.send(payload);
 }
 
-async function ensureChannelWebhook(channel, name) {
-  if (!channel || typeof channel.fetchWebhooks !== 'function') return null;
-  const hooks = await channel.fetchWebhooks().catch(() => null);
-  const existing = hooks?.find((h) => h.name === name && h.owner?.id === channel.client?.user?.id);
-  if (existing) return existing.url;
-  const created = await channel
-    .createWebhook({ name, reason: 'إشعارات تلقائية عبر /build run' })
-    .catch(() => null);
-  return created?.url || null;
-}
-
-async function publishSocialPanels(channelsByRole, webhookUrls = {}) {
-  if (channelsByRole.live) {
-    const livePayload = buildLiveStreamPayload({
-      accountUrl: SOCIAL_LIVE_ACCOUNT_URL,
-      text: 'إحنا فاتحين دلوقتي',
-    });
-    await channelsByRole.live.send(livePayload);
-  }
-
-  if (channelsByRole.tiktok) {
-    const tiktokEmbed = new EmbedBuilder()
-      .setColor(SOCIAL_ACCENT)
-      .setAuthor({ name: '⭕ | TikTok' })
-      .setDescription(
-        SOCIAL_TIKTOK_URL
-          ? `TikTok:\n${SOCIAL_TIKTOK_URL}`
-          : 'سيتم إضافة رابط TikTok هنا.'
-      )
-      .setTimestamp();
-    if (SOCIAL_BANNER_URL) tiktokEmbed.setImage(SOCIAL_BANNER_URL);
-    await channelsByRole.tiktok.send({ embeds: [tiktokEmbed] });
-  }
-
-  if (channelsByRole.account) {
-    const accountEmbed = new EmbedBuilder()
-      .setColor(SOCIAL_ACCENT)
-      .setAuthor({ name: '💠 | Account' })
-      .setDescription(SOCIAL_ACCOUNTS_TEXT)
-      .setTimestamp();
-    if (SOCIAL_BANNER_URL) accountEmbed.setImage(SOCIAL_BANNER_URL);
-    await channelsByRole.account.send({ embeds: [accountEmbed] });
-  }
-}
-
 async function publishVacationPanel(channel) {
   if (typeof vacationCmd.buildVacationPanelPayload === 'function') {
     const payload = await vacationCmd.buildVacationPanelPayload();
@@ -648,7 +520,6 @@ export async function execute(interaction) {
 
   const includeRules = interaction.options.getBoolean('include_rules') ?? true;
   const includeWelcome = interaction.options.getBoolean('include_welcome') ?? true;
-  const includeSocial = interaction.options.getBoolean('include_social') ?? true;
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -764,19 +635,7 @@ export async function execute(interaction) {
     await applyStaffCategoryPermissions(guild, category, roleIds);
   }
 
-  // 3. تجهيز webhooks السوشيال (إن أمكن) وحفظ أرقام الرومات واللوجات والرولات في store.js
-  const webhookUrls = {
-    live:
-      SOCIAL_LIVE_WEBHOOK_URL ||
-      (channelsByRole.live ? await ensureChannelWebhook(channelsByRole.live, 'Live Feed') : null),
-    tiktok:
-      SOCIAL_TIKTOK_WEBHOOK_URL ||
-      (channelsByRole.tiktok ? await ensureChannelWebhook(channelsByRole.tiktok, 'TikTok Feed') : null),
-    account:
-      SOCIAL_ACCOUNT_WEBHOOK_URL ||
-      (channelsByRole.account ? await ensureChannelWebhook(channelsByRole.account, 'Accounts Feed') : null),
-  };
-
+  // 3. حفظ أرقام الرومات واللوجات والرولات والـ snapshot في store.js
   store.guildConfigs ??= {};
   const prevCfg = store.guildConfigs[guild.id] || {};
   const resolvedTicketLogId = channelsByRole.ticketLog?.id || prevCfg.ticketLogChannelId || null;
@@ -789,17 +648,6 @@ export async function execute(interaction) {
     rulesChannelId: channelsByRole.rules?.id || prevCfg.rulesChannelId || null,
     vacationChannelId: channelsByRole.vacation?.id || prevCfg.vacationChannelId || null,
     chatChannelId: channelsByRole.chat?.id || prevCfg.chatChannelId || null,
-    liveChannelId: channelsByRole.live?.id || prevCfg.liveChannelId || null,
-    liveAccountUrl: SOCIAL_LIVE_ACCOUNT_URL || prevCfg.liveAccountUrl || DEFAULT_LIVE_ACCOUNT_URL,
-    tiktokChannelId: channelsByRole.tiktok?.id || prevCfg.tiktokChannelId || null,
-    tiktokUrl: SOCIAL_TIKTOK_URL || prevCfg.tiktokUrl || null,
-    accountChannelId: channelsByRole.account?.id || prevCfg.accountChannelId || null,
-    socialWebhooks: {
-      ...(prevCfg.socialWebhooks || {}),
-      ...(webhookUrls.live ? { live: webhookUrls.live } : {}),
-      ...(webhookUrls.tiktok ? { tiktok: webhookUrls.tiktok } : {}),
-      ...(webhookUrls.account ? { account: webhookUrls.account } : {}),
-    },
     ticketLogChannelId: resolvedTicketLogId,
     ticketTranscriptChannelId: resolvedTicketTranscriptId,
     aiChannelId: channelsByRole.ai?.id || prevCfg.aiChannelId || null,
@@ -821,17 +669,15 @@ export async function execute(interaction) {
   store.buildSnapshots[guild.id] = snapshot;
   saveStore(store);
 
-  // 4. نشر القواعد والترحيب والسوشيال واللوحات تلقائياً (بدون تذاكر أو شِفت)
+  // 4. نشر القواعد والترحيب واللوحات تلقائياً (بدون تذاكر أو شِفت)
   if (includeRules && channelsByRole.rules) await publishRules(channelsByRole.rules);
   if (includeWelcome && channelsByRole.welcome) {
     await publishWelcome(channelsByRole.welcome, interaction.member, {
       rulesChannelId: channelsByRole.rules?.id,
       chatChannelId: channelsByRole.chat?.id,
-      liveChannelId: channelsByRole.live?.id,
       vacationChannelId: channelsByRole.vacation?.id,
     });
   }
-  if (includeSocial) await publishSocialPanels(channelsByRole, webhookUrls);
   if (channelsByRole.vacation) await publishVacationPanel(channelsByRole.vacation);
 
   const summaryLines = [
@@ -843,9 +689,6 @@ export async function execute(interaction) {
     channelsByRole.rules
       ? `• القواعد: <#${channelsByRole.rules.id}> (${includeRules ? 'تم النشر' : 'تم التخطي'})`
       : null,
-    channelsByRole.live ? `• البث (Live • Now): <#${channelsByRole.live.id}>` : null,
-    channelsByRole.tiktok ? `• تيك توك: <#${channelsByRole.tiktok.id}>` : null,
-    channelsByRole.account ? `• الحسابات: <#${channelsByRole.account.id}>` : null,
     channelsByRole.vacation ? `• الإجازات: <#${channelsByRole.vacation.id}>` : null,
     resolvedTicketLogId ? `• لوج التذاكر: <#${resolvedTicketLogId}>` : null,
     resolvedTicketTranscriptId ? `• سجل التذاكر: <#${resolvedTicketTranscriptId}>` : null,
@@ -885,75 +728,3 @@ async function handleBuildUnbuild(interaction, guild) {
   const store = loadStore() || {};
   const snapshot = store.buildSnapshots?.[guild.id];
   if (!snapshot) {
-    return interaction.editReply({
-      content: 'ℹ️ لا يوجد سجل عناصر محفوظة من `/build run` لهذا السيرفر.',
-    });
-  }
-
-  let deletedChannels = 0;
-  let deletedCategories = 0;
-  let deletedRoles = 0;
-  let failedCount = 0;
-
-  for (const chId of [...(snapshot.channelIds || [])].reverse()) {
-    const ch = await guild.channels.fetch(chId).catch(() => null);
-    if (!ch) continue;
-    try {
-      await ch.delete('تراجع عبر /build unbuild');
-      deletedChannels++;
-    } catch {
-      failedCount++;
-    }
-  }
-
-  for (const catId of [...(snapshot.categoryIds || [])].reverse()) {
-    const cat = await guild.channels.fetch(catId).catch(() => null);
-    if (!cat) continue;
-    try {
-      await cat.delete('تراجع عبر /build unbuild');
-      deletedCategories++;
-    } catch {
-      failedCount++;
-    }
-  }
-
-  for (const roleId of [...(snapshot.roleIds || [])].reverse()) {
-    const role = await guild.roles.fetch(roleId).catch(() => null);
-    if (!role) continue;
-    if (!role.editable || role.managed) {
-      failedCount++;
-      continue;
-    }
-    try {
-      await role.delete('تراجع عبر /build unbuild');
-      deletedRoles++;
-    } catch {
-      failedCount++;
-    }
-  }
-
-  delete store.buildSnapshots[guild.id];
-  if (store.guildConfigs?.[guild.id]) {
-    store.guildConfigs[guild.id] = {
-      ...store.guildConfigs[guild.id],
-      roleIds: {},
-      unbuiltAt: new Date().toISOString(),
-    };
-  }
-  saveStore(store);
-
-  const embed = new EmbedBuilder()
-    .setColor(0xe67e22)
-    .setDescription(
-      [
-        '# 🧹 تم تنفيذ /build unbuild',
-        `## رومات محذوفة: ${deletedChannels} | كاتيجوريز: ${deletedCategories} | رولات: ${deletedRoles}`,
-        failedCount ? `• عناصر تعذّر حذفها أو غير قابلة للإدارة: ${failedCount}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n')
-    );
-
-  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
-  await interaction.editReply({ embeds: [embed] });
-}
