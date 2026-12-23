@@ -140,13 +140,9 @@ export function startWebServer({ client } = {}) {
     const msgs = Array.isArray(ticket.messages) ? ticket.messages : [];
     const messagesHtml = msgs
       .map((m) => {
-        const time = m.timestamp
-          ? new Date(m.timestamp).toLocaleString('ar-EG')
-          : '';
-        const isStaff =
-          ticket.claimedBy && String(m.authorId) === String(ticket.claimedBy);
-        const isOwner =
-          ticket.ownerId && String(m.authorId) === String(ticket.ownerId);
+        const time = m.timestamp ? new Date(m.timestamp).toLocaleString('ar-EG') : '';
+        const isStaff = ticket.claimedBy && String(m.authorId) === String(ticket.claimedBy);
+        const isOwner = ticket.ownerId && String(m.authorId) === String(ticket.ownerId);
         const badgeText = isStaff ? 'المستلم' : isOwner ? 'صاحب التذكرة' : '';
         const badgeClass = isStaff ? 'staff' : isOwner ? 'owner' : '';
         const avatar = m.authorAvatar
@@ -155,10 +151,7 @@ export function startWebServer({ client } = {}) {
 
         const atts = Array.isArray(m.attachments)
           ? m.attachments
-              .map(
-                (url) =>
-                  `<div class="att"><a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">📎 فتح المرفق</a></div>`
-              )
+              .map((url) => `<div class="att"><a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">📎 فتح المرفق</a></div>`)
               .join('')
           : '';
 
@@ -265,27 +258,27 @@ export function startWebServer({ client } = {}) {
     <h2>لوحة تحكم Matrix</h2>
     <label>Dashboard Token</label>
     <input id="token" type="password" placeholder="951357@matrix" />
-    <button onclick="saveToken()">حفظ التوكن وتحميل البيانات</button>
+    <button type="button" id="saveTokenBtn">حفظ التوكن وتحميل البيانات</button>
 
     <div class="tabs">
-      <button class="active" onclick="switchTab('broadcast', this)">الرسائل والسجل</button>
-      <button onclick="switchTab('tickets', this)">التذاكر (Tickets)</button>
-      <button onclick="switchTab('channels', this)">الرومات</button>
-      <button onclick="switchTab('roles', this)">الرولات</button>
-      <button onclick="switchTab('mod', this)">الإدارة واللوجات</button>
+      <button type="button" class="active" data-tab="broadcast">الرسائل والسجل</button>
+      <button type="button" data-tab="tickets">التذاكر (Tickets)</button>
+      <button type="button" data-tab="channels">الرومات</button>
+      <button type="button" data-tab="roles">الرولات</button>
+      <button type="button" data-tab="mod">الإدارة واللوجات</button>
     </div>
 
     <div id="tab-broadcast" class="tab active">
       <h3>إرسال رسالة لقناة</h3>
       <select id="channelId"></select>
       <textarea id="channelMsg" rows="3" placeholder="اكتب الرسالة..."></textarea>
-      <button onclick="sendChannel()">إرسال للقناة</button>
+      <button type="button" id="sendChannelBtn">إرسال للقناة</button>
 
       <hr style="border-color:#334155;margin:20px 0" />
       <h3>إرسال رسالة خاصة (DM)</h3>
       <input id="dmTargets" placeholder="User IDs مفصولة بفاصلة أو مسافة" />
       <textarea id="dmMsg" rows="3" placeholder="اكتب الرسالة الخاصة..."></textarea>
-      <button onclick="sendDm()">إرسال DM</button>
+      <button type="button" id="sendDmBtn">إرسال DM</button>
     </div>
 
     <div id="tab-tickets" class="tab">
@@ -293,7 +286,7 @@ export function startWebServer({ client } = {}) {
       <div class="row">
         <div>
           <label>نوع التذكرة</label>
-          <select id="tkt_type" onchange="loadTicketTypeForm()">
+          <select id="tkt_type">
             <option value="suggestion">اقتراح (suggestion)</option>
             <option value="partnership">شراكة (partnership)</option>
             <option value="mod">تقديم مود (mod)</option>
@@ -327,7 +320,7 @@ export function startWebServer({ client } = {}) {
         </div>
       </div>
 
-      <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
+      <button type="button" id="saveTicketBtn">حفظ إعدادات نوع التذكرة</button>
 
       <hr style="border-color:#334155;margin:20px 0" />
       <h3>التذاكر المفتوحة والمحادثات (Live / Saved Log)</h3>
@@ -348,12 +341,12 @@ export function startWebServer({ client } = {}) {
           <option value="2">صوتي (Voice)</option>
         </select>
       </div>
-      <button onclick="createChannel()">إنشاء الروم</button>
+      <button type="button" id="createChannelBtn">إنشاء الروم</button>
 
       <hr style="border-color:#334155;margin:20px 0" />
       <h3>حذف روم</h3>
       <select id="deleteChannelId"></select>
-      <button class="danger" onclick="deleteChannel()">حذف الروم المحدد</button>
+      <button type="button" class="danger" id="deleteChannelBtn">حذف الروم المحدد</button>
     </div>
 
     <div id="tab-roles" class="tab">
@@ -363,8 +356,8 @@ export function startWebServer({ client } = {}) {
         <select id="roleId"></select>
       </div>
       <div class="row">
-        <button onclick="toggleRole('add')">إضافة الرول</button>
-        <button class="danger" onclick="toggleRole('remove')">إزالة الرول</button>
+        <button type="button" id="addRoleBtn">إضافة الرول</button>
+        <button type="button" class="danger" id="removeRoleBtn">إزالة الرول</button>
       </div>
     </div>
 
@@ -382,7 +375,7 @@ export function startWebServer({ client } = {}) {
         <input id="modMinutes" type="number" value="10" placeholder="مدة التايم أوت بالدقائق" />
         <input id="modReason" placeholder="السبب" />
       </div>
-      <button class="danger" onclick="runMod()">تنفيذ الإجراء</button>
+      <button type="button" class="danger" id="runModBtn">تنفيذ الإجراء</button>
 
       <hr style="border-color:#334155;margin:20px 0" />
       <h3>قنوات اللوجات (store.json)</h3>
@@ -394,7 +387,7 @@ export function startWebServer({ client } = {}) {
         <div><label>Mod Log</label><select id="cfg_modLogChannelId"></select></div>
         <div><label>AI Channel</label><select id="cfg_aiChannelId"></select></div>
       </div>
-      <button onclick="saveConfig()">حفظ إعدادات اللوجات</button>
+      <button type="button" id="saveConfigBtn">حفظ إعدادات اللوجات</button>
     </div>
 
     <h3>النتيجة / السجل</h3>
@@ -406,24 +399,22 @@ export function startWebServer({ client } = {}) {
     tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || localStorage.getItem('matrix_dashboard_token') || '';
     const logKeys = ['pointsLogChannelId','banLogChannelId','warnLogChannelId','softWarnLogChannelId','modLogChannelId','aiChannelId'];
     let ticketTypesState = {};
-    let guildRolesCache = [];
 
-    function switchTab(name, btn) {
+    function switchTab(name) {
       document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
-      document.querySelectorAll('.tabs button').forEach(el => el.classList.remove('active'));
-      document.getElementById('tab-' + name).classList.add('active');
-      if (btn) btn.classList.add('active');
+      document.querySelectorAll('.tabs button').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
+      document.getElementById('tab-' + name)?.classList.add('active');
       if (name === 'tickets') loadTicketsTab();
     }
+    document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     function headers() {
       return { 'Content-Type': 'application/json', 'x-dashboard-token': tokenInput.value.trim() };
     }
     function renderRoleCheckboxes(roles) {
-      guildRolesCache = Array.isArray(roles) ? roles : [];
       ['tkt_viewRoleIds', 'tkt_claimRoleIds', 'tkt_closeRoleIds'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
-        el.innerHTML = guildRolesCache.map(r =>
+        el.innerHTML = (roles || []).map(r =>
           '<label class="role-item"><input type="checkbox" value="' + r.id + '" /><span>' + r.name + '</span></label>'
         ).join('');
       });
@@ -450,20 +441,13 @@ export function startWebServer({ client } = {}) {
     }
     async function inspectTicketMessages(ticketId) {
       const box = document.getElementById('tickets_chat_viewer');
-      box.innerHTML = 'جاري تحميل المحادثة...';
+      box.textContent = 'جاري تحميل المحادثة...';
       const r = await fetch('/api/tickets/' + encodeURIComponent(ticketId) + '/messages', { headers: headers() }).then(x => x.json());
-      if (!r.ok) {
-        box.textContent = r.error || 'تعذر تحميل المحادثة';
-        return;
-      }
+      if (!r.ok) { box.textContent = r.error || 'تعذر تحميل المحادثة'; return; }
       const msgs = r.messages || [];
-      if (!msgs.length) {
-        box.textContent = 'لا توجد رسائل مسجلة لهذه التذكرة.';
-        return;
-      }
-      box.innerHTML = msgs.map(m =>
-        '<div class="chat-msg"><b>' + (m.authorTag || m.authorId || 'مستخدم') + '</b>: ' + (m.content || '(بدون نص)') + '</div>'
-      ).join('');
+      box.innerHTML = msgs.length
+        ? msgs.map(m => '<div class="chat-msg"><b>' + (m.authorTag || m.authorId || 'مستخدم') + '</b>: ' + (m.content || '(بدون نص)') + '</div>').join('')
+        : 'لا توجد رسائل مسجلة لهذه التذكرة.';
     }
     async function loadTicketsTab() {
       const [settingsRes, transcriptsRes, liveRes] = await Promise.all([
@@ -471,59 +455,27 @@ export function startWebServer({ client } = {}) {
         fetch('/api/tickets/transcripts', { headers: headers() }).then(r => r.json()),
         fetch('/api/tickets/live', { headers: headers() }).then(r => r.json()),
       ]);
-      if (settingsRes.ok) {
-        ticketTypesState = settingsRes.types || {};
-        loadTicketTypeForm();
-      }
+      if (settingsRes.ok) { ticketTypesState = settingsRes.types || {}; loadTicketTypeForm(); }
       const liveEl = document.getElementById('tickets_live_list');
-      if (liveRes.ok && Array.isArray(liveRes.items) && liveRes.items.length) {
-        liveEl.innerHTML = liveRes.items.map(t =>
-          '<div class="list-item"><div><b>#' + (t.number || t.id) + '</b> — ' + (t.typeLabel || t.type || 'تذكرة') + ' (' + (t.status || 'open') + ')</div><button style="width:auto;margin:0;padding:6px 12px" onclick="inspectTicketMessages(\'' + encodeURIComponent(t.channelId || t.number || t.id) + '\')">عرض المحادثة</button></div>'
-        ).join('');
-      } else {
-        liveEl.textContent = 'لا توجد تذاكر حالياً.';
-      }
+      liveEl.innerHTML = (liveRes.ok && liveRes.items?.length)
+        ? liveRes.items.map(t => '<div class="list-item"><div><b>#' + (t.number || t.id) + '</b> — ' + (t.typeLabel || t.type || 'تذكرة') + ' (' + (t.status || 'open') + ')</div><button type="button" style="width:auto;margin:0;padding:6px 12px" data-inspect="' + encodeURIComponent(t.channelId || t.number || t.id) + '">عرض المحادثة</button></div>').join('')
+        : 'لا توجد تذاكر حالياً.';
+      liveEl.querySelectorAll('[data-inspect]').forEach(b => b.addEventListener('click', () => inspectTicketMessages(b.dataset.inspect)));
       const listEl = document.getElementById('tickets_transcripts_list');
-      if (transcriptsRes.ok && Array.isArray(transcriptsRes.items) && transcriptsRes.items.length) {
-        listEl.innerHTML = transcriptsRes.items.map(item =>
-          '<div class="list-item"><div><b>#' + item.id + '</b> — ' + (item.typeLabel || 'تذكرة') + ' (' + item.messagesCount + ' رسالة)</div><a href="/tickets/' + encodeURIComponent(item.id) + '" target="_blank">Review Ticket</a></div>'
-        ).join('');
-      } else {
-        listEl.textContent = 'لا توجد سجلات محفوظة بعد.';
-      }
-    }
-    async function saveTicketSettings() {
-      const typeKey = document.getElementById('tkt_type').value;
-      const payload = {
-        typeKey,
-        viewRoleIds: getCheckedRoles('tkt_viewRoleIds'),
-        claimRoleIds: getCheckedRoles('tkt_claimRoleIds'),
-        closeRoleIds: getCheckedRoles('tkt_closeRoleIds'),
-        logChannelId: document.getElementById('tkt_logChannelId').value || null,
-        transcriptChannelId: document.getElementById('tkt_transcriptChannelId').value || null,
-        allowOpenerClaim: false,
-        allowOpenerClose: document.getElementById('tkt_allowOpenerClose').checked,
-      };
-      const r = await fetch('/api/tickets/settings', {
-        method: 'POST', headers: headers(), body: JSON.stringify(payload)
-      });
-      const data = await r.json();
-      if (data.ok) {
-        ticketTypesState = data.types || ticketTypesState;
-      }
-      out(data);
+      listEl.innerHTML = (transcriptsRes.ok && transcriptsRes.items?.length)
+        ? transcriptsRes.items.map(item => '<div class="list-item"><div><b>#' + item.id + '</b> — ' + (item.typeLabel || 'تذكرة') + ' (' + item.messagesCount + ' رسالة)</div><a href="/tickets/' + encodeURIComponent(item.id) + '" target="_blank">Review Ticket</a></div>').join('')
+        : 'لا توجد سجلات محفوظة بعد.';
     }
     async function saveToken() {
-      localStorage.setItem('DASHBOARD_TOKEN', tokenInput.value.trim());
+      const t = tokenInput.value.trim();
+      localStorage.setItem('DASHBOARD_TOKEN', t);
+      localStorage.setItem('matrix_dashboard_token', t);
       const [ov, mg] = await Promise.all([
         fetch('/api/overview', { headers: headers() }).then(r => r.json()),
         fetch('/api/guild-management', { headers: headers() }).then(r => r.json()),
       ]);
       out({ overview: ov, management: mg });
-      if (ov.channels) {
-        const sel = document.getElementById('channelId');
-        sel.innerHTML = ov.channels.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
-      }
+      if (ov.channels) document.getElementById('channelId').innerHTML = ov.channels.map(c => '<option value="'+c.id+'">#'+c.name+'</option>').join('');
       if (ov.members) {
         const opts = ov.members.map(m => '<option value="'+m.id+'">'+m.displayName+' ('+m.id+')</option>').join('');
         document.getElementById('roleMemberId').innerHTML = opts;
@@ -540,67 +492,58 @@ export function startWebServer({ client } = {}) {
         for (const k of logKeys) {
           const el = document.getElementById('cfg_' + k);
           el.innerHTML = logOpts;
-          if (mg.config && mg.config[k]) el.value = mg.config[k];
+          if (mg.config?.[k]) el.value = mg.config[k];
         }
         document.getElementById('tkt_logChannelId').innerHTML = logOpts;
         document.getElementById('tkt_transcriptChannelId').innerHTML = logOpts;
       }
       await loadTicketsTab();
     }
-    async function sendChannel() {
-      const r = await fetch('/api/send-channel', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ channelId: document.getElementById('channelId').value, content: document.getElementById('channelMsg').value })
-      });
-      out(await r.json());
-    }
-    async function sendDm() {
-      const r = await fetch('/api/send-dm', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value })
-      });
-      out(await r.json());
-    }
-    async function createChannel() {
-      const r = await fetch('/api/channels/create', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ name: document.getElementById('newChannelName').value, type: Number(document.getElementById('newChannelType').value) })
-      });
-      out(await r.json());
+    document.getElementById('saveTokenBtn').addEventListener('click', saveToken);
+    document.getElementById('tkt_type').addEventListener('change', loadTicketTypeForm);
+    document.getElementById('saveTicketBtn').addEventListener('click', async () => {
+      const payload = {
+        typeKey: document.getElementById('tkt_type').value,
+        viewRoleIds: getCheckedRoles('tkt_viewRoleIds'),
+        claimRoleIds: getCheckedRoles('tkt_claimRoleIds'),
+        closeRoleIds: getCheckedRoles('tkt_closeRoleIds'),
+        logChannelId: document.getElementById('tkt_logChannelId').value || null,
+        transcriptChannelId: document.getElementById('tkt_transcriptChannelId').value || null,
+        allowOpenerClaim: false,
+        allowOpenerClose: document.getElementById('tkt_allowOpenerClose').checked,
+      };
+      const data = await fetch('/api/tickets/settings', { method: 'POST', headers: headers(), body: JSON.stringify(payload) }).then(r => r.json());
+      if (data.ok) ticketTypesState = data.types || ticketTypesState;
+      out(data);
+    });
+    document.getElementById('sendChannelBtn').addEventListener('click', async () => {
+      out(await fetch('/api/send-channel', { method: 'POST', headers: headers(), body: JSON.stringify({ channelId: document.getElementById('channelId').value, content: document.getElementById('channelMsg').value }) }).then(r => r.json()));
+    });
+    document.getElementById('sendDmBtn').addEventListener('click', async () => {
+      out(await fetch('/api/send-dm', { method: 'POST', headers: headers(), body: JSON.stringify({ targets: document.getElementById('dmTargets').value, content: document.getElementById('dmMsg').value }) }).then(r => r.json()));
+    });
+    document.getElementById('createChannelBtn').addEventListener('click', async () => {
+      out(await fetch('/api/channels/create', { method: 'POST', headers: headers(), body: JSON.stringify({ name: document.getElementById('newChannelName').value, type: Number(document.getElementById('newChannelType').value) }) }).then(r => r.json()));
       saveToken();
-    }
-    async function deleteChannel() {
-      const r = await fetch('/api/channels/' + document.getElementById('deleteChannelId').value, {
-        method: 'DELETE', headers: headers()
-      });
-      out(await r.json());
+    });
+    document.getElementById('deleteChannelBtn').addEventListener('click', async () => {
+      out(await fetch('/api/channels/' + encodeURIComponent(document.getElementById('deleteChannelId').value), { method: 'DELETE', headers: headers() }).then(r => r.json()));
       saveToken();
-    }
-    async function toggleRole(action) {
-      const r = await fetch('/api/roles/toggle', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action })
-      });
-      out(await r.json());
-    }
-    async function runMod() {
-      const r = await fetch('/api/moderation', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({
-          userId: document.getElementById('modMemberId').value,
-          action: document.getElementById('modAction').value,
-          minutes: Number(document.getElementById('modMinutes').value || 10),
-          reason: document.getElementById('modReason').value || 'Dashboard moderation'
-        })
-      });
-      out(await r.json());
-    }
-    async function saveConfig() {
+    });
+    document.getElementById('addRoleBtn').addEventListener('click', async () => {
+      out(await fetch('/api/roles/toggle', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action: 'add' }) }).then(r => r.json()));
+    });
+    document.getElementById('removeRoleBtn').addEventListener('click', async () => {
+      out(await fetch('/api/roles/toggle', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('roleMemberId').value, roleId: document.getElementById('roleId').value, action: 'remove' }) }).then(r => r.json()));
+    });
+    document.getElementById('runModBtn').addEventListener('click', async () => {
+      out(await fetch('/api/moderation', { method: 'POST', headers: headers(), body: JSON.stringify({ userId: document.getElementById('modMemberId').value, action: document.getElementById('modAction').value, minutes: Number(document.getElementById('modMinutes').value || 10), reason: document.getElementById('modReason').value || 'Dashboard moderation' }) }).then(r => r.json()));
+    });
+    document.getElementById('saveConfigBtn').addEventListener('click', async () => {
       const body = {};
       for (const k of logKeys) body[k] = document.getElementById('cfg_' + k).value || null;
-      const r = await fetch('/api/guild-config', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-      out(await r.json());
-    }
+      out(await fetch('/api/guild-config', { method: 'POST', headers: headers(), body: JSON.stringify(body) }).then(r => r.json()));
+    });
     if (tokenInput.value) saveToken();
   </script>
 </body>
@@ -644,7 +587,6 @@ export function startWebServer({ client } = {}) {
         closeRoleIds,
         logChannelId,
         transcriptChannelId,
-        allowOpenerClaim,
         allowOpenerClose,
       } = req.body || {};
 
