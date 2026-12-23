@@ -7,9 +7,6 @@ import {
   StringSelectMenuBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   MessageFlags,
   AttachmentBuilder,
 } from 'discord.js';
@@ -79,15 +76,6 @@ const TICKET_TYPES = {
     emoji: '🛠️',
     description: 'افتح تذكرة للتحدث مع الدعم الفني',
     welcomeNote: 'تفضل بشرح مشكلتك أو سؤالك وسيتواصل معك فريق الدعم هنا.',
-  },
-  vacation: {
-    id: 'vacation',
-    label: 'إجازة',
-    emoji: '🏖️',
-    description: 'تقديم طلب إجازة رسمي وتحديد السبب بانتظار الإدارة العليا',
-    welcomeNote: 'يرجى توضيح سبب طلب الإجازة بوضوح وانتظار قرار الإدارة العليا.',
-    allowOpenerClaim: false,
-    allowOpenerClose: false,
   },
 };
 
@@ -806,151 +794,7 @@ export async function handleComponent(interaction) {
   try {
     if (interaction.isStringSelectMenu() && interaction.customId === 'ticket_open_select') {
       const selectedType = interaction.values?.[0] || 'support';
-
-      if (selectedType === 'vacation') {
-        const modal = new ModalBuilder()
-          .setCustomId('ticket_vacation_modal')
-          .setTitle('طلب إجازة رسمي');
-
-        const reasonInput = new TextInputBuilder()
-          .setCustomId('vacation_reason_input')
-          .setLabel('لماذا تطلب الإجازة؟')
-          .setPlaceholder('يرجى كتابة سبب طلب الإجازة بشكل رسمي وواضح...')
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true)
-          .setMaxLength(1000);
-
-        modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
-        return await interaction.showModal(modal);
-      }
-
       return await createTicketChannel(interaction, selectedType);
-    }
-
-    if (interaction.isModalSubmit() && interaction.customId === 'ticket_vacation_modal') {
-      const reason = interaction.fields.getTextInputValue('vacation_reason_input')?.trim();
-      const ticketNumber = getNextTicketNumber();
-      const channelName = `🎫ticket-${ticketNumber}`;
-      const logChannelId = getLogChannelId(interaction.guildId, 'vacation');
-
-      const permissionOverwrites = buildTicketPermissionOverwrites(
-        interaction.guild,
-        interaction.client.user.id,
-        interaction.user.id,
-        'vacation'
-      );
-
-      const ticketChannel = await interaction.guild.channels.create({
-        name: channelName,
-        type: ChannelType.GuildText,
-        permissionOverwrites,
-      });
-
-      const store = loadStore() || {};
-      if (!Array.isArray(store.vacations)) store.vacations = [];
-      const vacId = String(ticketNumber);
-      store.vacations.push({
-        id: vacId,
-        ticketNumber,
-        channelId: ticketChannel.id,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        reason,
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      });
-      saveStore(store);
-
-      createTicketRecord({
-        number: ticketNumber,
-        channelId: ticketChannel.id,
-        guildId: interaction.guildId,
-        ownerId: interaction.user.id,
-        ownerTag: interaction.user.tag,
-        type: 'vacation',
-        typeLabel: 'إجازة',
-        claimedBy: null,
-        claimedTag: null,
-        status: 'open',
-        logNote: 'تم فتح التذكرة (طلب إجازة)',
-        messages: [
-          {
-            authorId: interaction.user.id,
-            authorTag: interaction.user.tag,
-            content: `سبب طلب الإجازة: ${reason}`,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-        createdAt: new Date().toISOString(),
-      });
-
-      const avatarUrl = interaction.user.displayAvatarURL({ extension: 'png', size: 256 });
-
-      const vacEmbed = new EmbedBuilder()
-        .setColor(getPanelColor())
-        .setAuthor({
-          name: `🏖️ طلب إجازة رسمي — تيكت #${ticketNumber}`,
-          iconURL: avatarUrl,
-        })
-        .setDescription(
-          [
-            `حضرة العضو <@${interaction.user.id}>، تم قيد طلب إجازتكم رسمياً لدى الإدارة العليا.`,
-            '**يرجى التكرم بالانتظار لحين صدور قرار الموافقة أو الرفض من قِبل الإدارة العليا.**',
-            '',
-            `**مقدم الطلب:** <@${interaction.user.id}>`,
-            `**السبب:** ${reason}`,
-            `**الحالة:** قيد نظر الإدارة العليا ⏳`,
-          ].join('\n')
-        )
-        .setThumbnail(avatarUrl)
-        .setImage(getBannerUrl())
-        .setTimestamp();
-
-      const upperMgmtRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`vac_approve_${vacId}`)
-          .setLabel('موافقة الإدارة العليا')
-          .setEmoji('✅')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`vac_reject_${vacId}`)
-          .setLabel('رفض الإدارة العليا')
-          .setEmoji('❌')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      await ticketChannel.send({
-        embeds: [vacEmbed],
-        components: [upperMgmtRow, ...buildTicketControlRows({ claimedBy: null })],
-      });
-
-      if (logChannelId) {
-        const logChannel = interaction.guild.channels.cache.get(logChannelId);
-        if (logChannel?.isTextBased()) {
-          await logChannel
-            .send({
-              embeds: [
-                new EmbedBuilder()
-                  .setColor(getPanelColor())
-                  .setTitle(`🏖️ تم فتح تيكت إجازة #${ticketNumber}`)
-                  .setDescription(
-                    [
-                      `**مقدم الطلب:** <@${interaction.user.id}>`,
-                      `**السبب:** ${reason}`,
-                      `**الحالة:** بانتظار الإدارة العليا`,
-                    ].join('\n')
-                  )
-                  .setTimestamp(),
-              ],
-            })
-            .catch(() => {});
-        }
-      }
-
-      return replyEphemeral(
-        interaction,
-        `✅ تم قيد طلب إجازتكم (${ticketChannel})، يرجى التكرم بالانتظار لحين موافقة أو رفض الإدارة العليا.`
-      );
     }
 
     if (!interaction.isButton()) return;
