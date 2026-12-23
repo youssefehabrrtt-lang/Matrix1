@@ -28,10 +28,38 @@
     .err { color: #ff7b72; }
     .hist-item { border-top: 1px solid #21262d; padding: 10px 0; font-size: 13px; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
     .hist-item a { color: #58a6ff; text-decoration: none; font-weight: 700; white-space: nowrap; }
-    .roles-hint { font-size: 12px; color: #8b949e; margin-top: 6px; }
-    .roles-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .chip { background: #21262d; border: 1px solid #30363d; border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
-    .chip:hover { border-color: #8b5cf6; }
+    .role-box {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 12px;
+      max-height: 220px;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 8px;
+    }
+    .role-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: #161b22;
+      border: 1px solid #21262d;
+      cursor: pointer;
+      font-size: 13px;
+      user-select: none;
+    }
+    .role-item:has(input:checked) {
+      border-color: #8b5cf6;
+      background: rgba(139, 92, 246, 0.14);
+    }
+    .role-item input { width: auto; margin: 0; cursor: pointer; }
+    .role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: #8b5cf6; }
+    .role-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .role-actions { display: flex; gap: 6px; }
+    .mini-btn { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; background: #21262d; border: 1px solid #30363d; }
     @media (max-width: 720px) { .row { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -101,7 +129,7 @@
 
     <div id="panel-tickets" class="tab-panel">
       <div class="card">
-        <h3>🎫 إعدادات أنواع التذاكر (رولات الرؤية والاستلام والقفل)</h3>
+        <h3>🎫 إعدادات أنواع التذاكر (اختيار مباشر للرولات)</h3>
         <div class="row">
           <div>
             <label>نوع التذكرة</label>
@@ -115,61 +143,57 @@
             </select>
           </div>
           <div>
-            <label>إضافة رول سريع من السيرفر (اختياري)</label>
-            <select id="roleQuick" onchange="applyRoleQuick()">
-              <option value="">-- اختر رول لإضافته للحقل النشط --</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="row" style="margin-top:10px;">
-          <div>
-            <label>رولات الرؤية (View Role IDs)</label>
-            <input id="viewRoleIds" type="text" onfocus="activeRoleField='viewRoleIds'" placeholder="123456789012345678, ..." />
-          </div>
-          <div>
-            <label>رولات الاستلام (Claim Role IDs)</label>
-            <input id="claimRoleIds" type="text" onfocus="activeRoleField='claimRoleIds'" placeholder="123456789012345678, ..." />
-          </div>
-        </div>
-
-        <div class="row" style="margin-top:10px;">
-          <div>
-            <label>رولات القفل (Close Role IDs)</label>
-            <input id="closeRoleIds" type="text" onfocus="activeRoleField='closeRoleIds'" placeholder="123456789012345678, ..." />
-          </div>
-          <div>
-            <label>تحديد الحقل المستهدف للإضافة السريعة</label>
-            <select id="targetRoleField" onchange="activeRoleField=this.value">
-              <option value="viewRoleIds">رولات الرؤية</option>
-              <option value="claimRoleIds">رولات الاستلام</option>
-              <option value="closeRoleIds">رولات القفل</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="roles-hint">اضغط على أي رول بالأسفل لإضافته مباشرة إلى الحقل المحدد:</div>
-        <div id="rolesChips" class="roles-chips"></div>
-
-        <div class="row" style="margin-top:12px;">
-          <div>
             <label>روم اللوج الخاص بالنوع (اختياري)</label>
             <select id="ticketLogChannelId"></select>
           </div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <div class="role-head">
+            <label style="margin:0;">رولات الرؤية (تقدر تشوف وتكتب في التذكرة)</label>
+            <div class="role-actions">
+              <button type="button" class="mini-btn" onclick="setAllRoles('viewRoleIds', true)">تحديد الكل</button>
+              <button type="button" class="mini-btn" onclick="setAllRoles('viewRoleIds', false)">إلغاء الكل</button>
+            </div>
+          </div>
+          <div id="viewRoleIds" class="role-box">جاري تحميل الرولات...</div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <div class="role-head">
+            <label style="margin:0;">رولات الاستلام (تقدر تضغط زر استلام التذكرة)</label>
+            <div class="role-actions">
+              <button type="button" class="mini-btn" onclick="setAllRoles('claimRoleIds', true)">تحديد الكل</button>
+              <button type="button" class="mini-btn" onclick="setAllRoles('claimRoleIds', false)">إلغاء الكل</button>
+            </div>
+          </div>
+          <div id="claimRoleIds" class="role-box">جاري تحميل الرولات...</div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <div class="role-head">
+            <label style="margin:0;">رولات القفل (تقدر تقفل وتحفظ سجل التذكرة)</label>
+            <div class="role-actions">
+              <button type="button" class="mini-btn" onclick="setAllRoles('closeRoleIds', true)">تحديد الكل</button>
+              <button type="button" class="mini-btn" onclick="setAllRoles('closeRoleIds', false)">إلغاء الكل</button>
+            </div>
+          </div>
+          <div id="closeRoleIds" class="role-box">جاري تحميل الرولات...</div>
+        </div>
+
+        <div class="row" style="margin-top:14px;">
           <div>
             <label>روم السجل (Transcript) الخاص بالنوع (اختياري)</label>
             <select id="ticketTranscriptChannelId"></select>
           </div>
+          <div style="display:flex; flex-direction:column; justify-content:flex-end;">
+            <label class="chk">
+              <input id="allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها
+            </label>
+          </div>
         </div>
 
-        <div class="row">
-          <label class="chk">
-            <input id="allowOpenerClaim" type="checkbox" /> السماح لصاحب التذكرة باستلامها
-          </label>
-          <label class="chk">
-            <input id="allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها
-          </label>
-        </div>
+        <input id="allowOpenerClaim" type="checkbox" style="display:none;" />
 
         <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
         <div id="ticketStatus" class="status"></div>
@@ -200,7 +224,6 @@
 
     let ticketTypesState = {};
     let guildRolesCache = [];
-    let activeRoleField = 'viewRoleIds';
 
     function escapeHtml(value = '') {
       return String(value)
@@ -239,48 +262,66 @@
       }
     }
 
-    function renderRoleOptions(roles) {
+    function renderRoleBoxes(roles) {
       guildRolesCache = Array.isArray(roles) ? roles : [];
-      const sel = document.getElementById('roleQuick');
-      sel.innerHTML = '<option value="">-- اختر رول لإضافته للحقل النشط --</option>' +
-        guildRolesCache
-          .map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} (${escapeHtml(r.id)})</option>`)
-          .join('');
+      const containers = ['viewRoleIds', 'claimRoleIds', 'closeRoleIds'];
 
-      const chips = document.getElementById('rolesChips');
-      chips.innerHTML = guildRolesCache.slice(0, 40)
-        .map(r => `<span class="chip" onclick="appendRoleToField('${escapeHtml(r.id)}')">${escapeHtml(r.name)}</span>`)
-        .join('');
-    }
-
-    function appendRoleToField(roleId) {
-      if (!roleId) return;
-      const fieldId = document.getElementById('targetRoleField')?.value || activeRoleField || 'viewRoleIds';
-      const input = document.getElementById(fieldId);
-      if (!input) return;
-      const parts = input.value.split(/[\s,،\n]+/).map(s => s.trim()).filter(Boolean);
-      if (!parts.includes(roleId)) {
-        parts.push(roleId);
-        input.value = parts.join(', ');
+      if (!guildRolesCache.length) {
+        containers.forEach(id => {
+          document.getElementById(id).innerHTML = '<div style="color:#8b949e;font-size:13px;">لا توجد رولات متاحة.</div>';
+        });
+        return;
       }
+
+      containers.forEach(containerId => {
+        const box = document.getElementById(containerId);
+        box.innerHTML = guildRolesCache.map(role => {
+          const color = role.color && role.color !== '#000000' ? role.color : '#8b5cf6';
+          return `
+            <label class="role-item">
+              <input type="checkbox" data-role-group="${containerId}" value="${escapeHtml(role.id)}" />
+              <span class="role-dot" style="background:${escapeHtml(color)};"></span>
+              <span>${escapeHtml(role.name)}</span>
+            </label>
+          `;
+        }).join('');
+      });
+
+      loadTicketTypeForm();
     }
 
-    function applyRoleQuick() {
-      const sel = document.getElementById('roleQuick');
-      if (!sel.value) return;
-      appendRoleToField(sel.value);
-      sel.value = '';
+    function setRoleGroupSelection(containerId, roleIds = []) {
+      const selected = new Set((roleIds || []).map(String));
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      box.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+        chk.checked = selected.has(String(chk.value));
+      });
+    }
+
+    function getRoleGroupSelection(containerId) {
+      const box = document.getElementById(containerId);
+      if (!box) return [];
+      return [...box.querySelectorAll('input[type="checkbox"]:checked')].map(chk => String(chk.value));
+    }
+
+    function setAllRoles(containerId, checked) {
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      box.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+        chk.checked = Boolean(checked);
+      });
     }
 
     function loadTicketTypeForm() {
       const typeKey = document.getElementById('ticketType').value;
       const cfg = ticketTypesState[typeKey] || {};
-      document.getElementById('viewRoleIds').value = (cfg.viewRoleIds || []).join(', ');
-      document.getElementById('claimRoleIds').value = (cfg.claimRoleIds || []).join(', ');
-      document.getElementById('closeRoleIds').value = (cfg.closeRoleIds || []).join(', ');
+      setRoleGroupSelection('viewRoleIds', cfg.viewRoleIds || []);
+      setRoleGroupSelection('claimRoleIds', cfg.claimRoleIds || []);
+      setRoleGroupSelection('closeRoleIds', cfg.closeRoleIds || []);
       document.getElementById('ticketLogChannelId').value = cfg.logChannelId || '';
       document.getElementById('ticketTranscriptChannelId').value = cfg.transcriptChannelId || '';
-      document.getElementById('allowOpenerClaim').checked = Boolean(cfg.allowOpenerClaim);
+      document.getElementById('allowOpenerClaim').checked = false;
       document.getElementById('allowOpenerClose').checked = Boolean(cfg.allowOpenerClose);
     }
 
@@ -322,12 +363,12 @@
       try {
         const payload = {
           typeKey: document.getElementById('ticketType').value,
-          viewRoleIds: document.getElementById('viewRoleIds').value,
-          claimRoleIds: document.getElementById('claimRoleIds').value,
-          closeRoleIds: document.getElementById('closeRoleIds').value,
+          viewRoleIds: getRoleGroupSelection('viewRoleIds'),
+          claimRoleIds: getRoleGroupSelection('claimRoleIds'),
+          closeRoleIds: getRoleGroupSelection('closeRoleIds'),
           logChannelId: document.getElementById('ticketLogChannelId').value || null,
           transcriptChannelId: document.getElementById('ticketTranscriptChannelId').value || null,
-          allowOpenerClaim: document.getElementById('allowOpenerClaim').checked,
+          allowOpenerClaim: false,
           allowOpenerClose: document.getElementById('allowOpenerClose').checked,
         };
 
@@ -381,7 +422,7 @@
         if (mgRes && mgRes.ok) {
           const mgData = await mgRes.json();
           if (mgData.ok && Array.isArray(mgData.roles)) {
-            renderRoleOptions(mgData.roles);
+            renderRoleBoxes(mgData.roles);
           }
         }
 
