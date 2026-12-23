@@ -7,6 +7,16 @@ import { loadStore, saveStore } from '../services/store.js';
 
 const PURPLE_ACCENT = 0x8b5cf6;
 
+const TICKET_TYPE_META = [
+  { id: 'suggestion', label: 'اقتراح' },
+  { id: 'partnership', label: 'شراكة' },
+  { id: 'mod', label: 'تقديم مود' },
+  { id: 'ticket_team', label: 'تقديم على فريق التيكت' },
+  { id: 'complaint', label: 'شكوى' },
+  { id: 'support', label: 'دعم فني' },
+  { id: 'vacation', label: 'إجازة' },
+];
+
 function getAuthToken() {
   return process.env.DASHBOARD_TOKEN || process.env.WEB_ADMIN_TOKEN || '';
 }
@@ -37,6 +47,20 @@ function parseUserIds(input) {
       String(input || '')
         .split(/[\s,،\n]+/)
         .map((v) => v.replace(/[<@!>]/g, '').trim())
+        .filter((v) => /^\d{15,22}$/.test(v))
+    ),
+  ];
+}
+
+function parseRoleIds(input) {
+  if (Array.isArray(input)) {
+    return [...new Set(input.map((v) => String(v).trim()).filter((v) => /^\d{15,22}$/.test(v)))];
+  }
+  return [
+    ...new Set(
+      String(input || '')
+        .split(/[\s,،\n]+/)
+        .map((v) => v.replace(/[<@&>]/g, '').trim())
         .filter((v) => /^\d{15,22}$/.test(v))
     ),
   ];
@@ -74,7 +98,7 @@ export function startWebServer({ client } = {}) {
     return guildId ? client?.guilds?.cache?.get(guildId) : null;
   }
 
-  // عارض سجل التذكرة أونلاين (زر Open Ticket في تشانل سجل التذاكر)
+  // عارض سجل التذكرة أونلاين (زر Open Ticket / Review Ticket في تشانل سجل التذاكر)
   app.get('/tickets/:ticketId', (req, res) => {
     const { ticketId } = req.params;
     const store = loadStore() || {};
@@ -209,7 +233,7 @@ export function startWebServer({ client } = {}) {
   <title>Matrix Dashboard</title>
   <style>
     body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px}
-    .card{max-width:960px;margin:auto;background:#1e293b;border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    .card{max-width:1020px;margin:auto;background:#1e293b;border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
     input,textarea,select,button{width:100%;box-sizing:border-box;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#fff}
     button{background:#8b5cf6;border:none;font-weight:700;cursor:pointer}
     button.danger{background:#dc2626}
@@ -219,6 +243,10 @@ export function startWebServer({ client } = {}) {
     .tab{display:none}
     .tab.active{display:block}
     .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .chk{display:flex;align-items:center;gap:8px;margin-top:10px}
+    .chk input{width:auto;margin:0}
+    .list-item{display:flex;justify-content:space-between;align-items:center;background:#0f172a;border:1px solid #334155;padding:10px 12px;border-radius:8px;margin-top:8px}
+    .list-item a{color:#38bdf8;text-decoration:none;font-weight:700}
     pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
   </style>
 </head>
@@ -231,6 +259,7 @@ export function startWebServer({ client } = {}) {
 
     <div class="tabs">
       <button class="active" onclick="switchTab('broadcast', this)">الرسائل والسجل</button>
+      <button onclick="switchTab('tickets', this)">التذاكر (Tickets)</button>
       <button onclick="switchTab('channels', this)">الرومات</button>
       <button onclick="switchTab('roles', this)">الرولات</button>
       <button onclick="switchTab('mod', this)">الإدارة واللوجات</button>
@@ -247,6 +276,61 @@ export function startWebServer({ client } = {}) {
       <input id="dmTargets" placeholder="User IDs مفصولة بفاصلة أو مسافة" />
       <textarea id="dmMsg" rows="3" placeholder="اكتب الرسالة الخاصة..."></textarea>
       <button onclick="sendDm()">إرسال DM</button>
+    </div>
+
+    <div id="tab-tickets" class="tab">
+      <h3>إعدادات أنواع التذاكر (رولات الرؤية والاستلام والقفل)</h3>
+      <div class="row">
+        <div>
+          <label>نوع التذكرة</label>
+          <select id="tkt_type" onchange="loadTicketTypeForm()">
+            <option value="suggestion">اقتراح (suggestion)</option>
+            <option value="partnership">شراكة (partnership)</option>
+            <option value="mod">تقديم مود (mod)</option>
+            <option value="ticket_team">تقديم على فريق التيكت (ticket_team)</option>
+            <option value="complaint">شكوى (complaint)</option>
+            <option value="support">دعم فني (support)</option>
+            <option value="vacation">إجازة (vacation)</option>
+          </select>
+        </div>
+        <div>
+          <label>روم اللوج الخاص بالنوع (اختياري)</label>
+          <select id="tkt_logChannelId"></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>رولات الرؤية (Role IDs مفصولة بفاصلة أو مسافة)</label>
+          <input id="tkt_viewRoleIds" placeholder="123456789012345678, ..." />
+        </div>
+        <div>
+          <label>رولات الاستلام (Role IDs)</label>
+          <input id="tkt_claimRoleIds" placeholder="123456789012345678, ..." />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>رولات القفل (Role IDs)</label>
+          <input id="tkt_closeRoleIds" placeholder="123456789012345678, ..." />
+        </div>
+        <div>
+          <label>روم السجل (Transcript) الخاص بالنوع (اختياري)</label>
+          <select id="tkt_transcriptChannelId"></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <label class="chk"><input id="tkt_allowOpenerClaim" type="checkbox" /> السماح لصاحب التذكرة باستلامها</label>
+        <label class="chk"><input id="tkt_allowOpenerClose" type="checkbox" /> السماح لصاحب التذكرة بإغلاقها</label>
+      </div>
+
+      <button onclick="saveTicketSettings()">حفظ إعدادات نوع التذكرة</button>
+
+      <hr style="border-color:#334155;margin:20px 0" />
+      <h3>سجلات التذاكر المحفوظة (Review Ticket)</h3>
+      <div id="tickets_transcripts_list">لا توجد سجلات بعد.</div>
     </div>
 
     <div id="tab-channels" class="tab">
@@ -313,17 +397,69 @@ export function startWebServer({ client } = {}) {
   <script>
     const out = (d) => (document.getElementById('out').textContent = JSON.stringify(d, null, 2));
     const tokenInput = document.getElementById('token');
-    tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || '';
+    tokenInput.value = localStorage.getItem('DASHBOARD_TOKEN') || localStorage.getItem('matrix_dashboard_token') || '';
     const logKeys = ['pointsLogChannelId','banLogChannelId','warnLogChannelId','softWarnLogChannelId','modLogChannelId','aiChannelId'];
+    let ticketTypesState = {};
 
     function switchTab(name, btn) {
       document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
       document.querySelectorAll('.tabs button').forEach(el => el.classList.remove('active'));
       document.getElementById('tab-' + name).classList.add('active');
       if (btn) btn.classList.add('active');
+      if (name === 'tickets') loadTicketsTab();
     }
     function headers() {
       return { 'Content-Type': 'application/json', 'x-dashboard-token': tokenInput.value.trim() };
+    }
+    function loadTicketTypeForm() {
+      const typeKey = document.getElementById('tkt_type').value;
+      const cfg = ticketTypesState[typeKey] || {};
+      document.getElementById('tkt_viewRoleIds').value = (cfg.viewRoleIds || []).join(', ');
+      document.getElementById('tkt_claimRoleIds').value = (cfg.claimRoleIds || []).join(', ');
+      document.getElementById('tkt_closeRoleIds').value = (cfg.closeRoleIds || []).join(', ');
+      document.getElementById('tkt_logChannelId').value = cfg.logChannelId || '';
+      document.getElementById('tkt_transcriptChannelId').value = cfg.transcriptChannelId || '';
+      document.getElementById('tkt_allowOpenerClaim').checked = Boolean(cfg.allowOpenerClaim);
+      document.getElementById('tkt_allowOpenerClose').checked = Boolean(cfg.allowOpenerClose);
+    }
+    async function loadTicketsTab() {
+      const [settingsRes, transcriptsRes] = await Promise.all([
+        fetch('/api/tickets/settings', { headers: headers() }).then(r => r.json()),
+        fetch('/api/tickets/transcripts', { headers: headers() }).then(r => r.json()),
+      ]);
+      if (settingsRes.ok) {
+        ticketTypesState = settingsRes.types || {};
+        loadTicketTypeForm();
+      }
+      const listEl = document.getElementById('tickets_transcripts_list');
+      if (transcriptsRes.ok && Array.isArray(transcriptsRes.items) && transcriptsRes.items.length) {
+        listEl.innerHTML = transcriptsRes.items.map(item =>
+          '<div class="list-item"><div><b>#' + item.id + '</b> — ' + (item.typeLabel || 'تذكرة') + ' (' + item.messagesCount + ' رسالة)</div><a href="/tickets/' + encodeURIComponent(item.id) + '" target="_blank">Review Ticket</a></div>'
+        ).join('');
+      } else {
+        listEl.textContent = 'لا توجد سجلات محفوظة بعد.';
+      }
+    }
+    async function saveTicketSettings() {
+      const typeKey = document.getElementById('tkt_type').value;
+      const payload = {
+        typeKey,
+        viewRoleIds: document.getElementById('tkt_viewRoleIds').value,
+        claimRoleIds: document.getElementById('tkt_claimRoleIds').value,
+        closeRoleIds: document.getElementById('tkt_closeRoleIds').value,
+        logChannelId: document.getElementById('tkt_logChannelId').value || null,
+        transcriptChannelId: document.getElementById('tkt_transcriptChannelId').value || null,
+        allowOpenerClaim: document.getElementById('tkt_allowOpenerClaim').checked,
+        allowOpenerClose: document.getElementById('tkt_allowOpenerClose').checked,
+      };
+      const r = await fetch('/api/tickets/settings', {
+        method: 'POST', headers: headers(), body: JSON.stringify(payload)
+      });
+      const data = await r.json();
+      if (data.ok) {
+        ticketTypesState = data.types || ticketTypesState;
+      }
+      out(data);
     }
     async function saveToken() {
       localStorage.setItem('DASHBOARD_TOKEN', tokenInput.value.trim());
@@ -353,7 +489,10 @@ export function startWebServer({ client } = {}) {
           el.innerHTML = logOpts;
           if (mg.config && mg.config[k]) el.value = mg.config[k];
         }
+        document.getElementById('tkt_logChannelId').innerHTML = logOpts;
+        document.getElementById('tkt_transcriptChannelId').innerHTML = logOpts;
       }
+      await loadTicketsTab();
     }
     async function sendChannel() {
       const r = await fetch('/api/send-channel', {
@@ -420,6 +559,102 @@ export function startWebServer({ client } = {}) {
       return res.status(401).json({ ok: false, error: 'Unauthorized: invalid dashboard token' });
     }
     return next();
+  });
+
+  app.get('/api/tickets/settings', (req, res) => {
+    try {
+      const guild = resolveGuild(req);
+      const guildId = guild?.id || process.env.GUILD_ID;
+      if (!guildId) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+      const store = loadStore() || {};
+      const types = store.guildConfigs?.[guildId]?.ticketSettings?.types || {};
+      return res.json({ ok: true, guildId, typesMeta: TICKET_TYPE_META, types });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/tickets/settings', (req, res) => {
+    try {
+      const guild = resolveGuild(req);
+      const guildId = guild?.id || process.env.GUILD_ID;
+      if (!guildId) {
+        return res.status(404).json({ ok: false, error: 'Guild not found' });
+      }
+
+      const {
+        typeKey,
+        viewRoleIds,
+        claimRoleIds,
+        closeRoleIds,
+        logChannelId,
+        transcriptChannelId,
+        allowOpenerClaim,
+        allowOpenerClose,
+      } = req.body || {};
+
+      const validType = TICKET_TYPE_META.some((t) => t.id === typeKey);
+      if (!validType) {
+        return res.status(400).json({ ok: false, error: 'Invalid ticket typeKey' });
+      }
+
+      const store = loadStore() || {};
+      store.guildConfigs ??= {};
+      const currentGuildCfg = store.guildConfigs[guildId] || {};
+      currentGuildCfg.ticketSettings ??= { types: {} };
+      currentGuildCfg.ticketSettings.types ??= {};
+
+      currentGuildCfg.ticketSettings.types[typeKey] = {
+        viewRoleIds: parseRoleIds(viewRoleIds),
+        claimRoleIds: parseRoleIds(claimRoleIds),
+        closeRoleIds: parseRoleIds(closeRoleIds),
+        logChannelId: logChannelId ? String(logChannelId).trim() : null,
+        transcriptChannelId: transcriptChannelId ? String(transcriptChannelId).trim() : null,
+        allowOpenerClaim: Boolean(allowOpenerClaim),
+        allowOpenerClose: Boolean(allowOpenerClose),
+        updatedAt: new Date().toISOString(),
+      };
+
+      currentGuildCfg.updatedAt = new Date().toISOString();
+      store.guildConfigs[guildId] = currentGuildCfg;
+      saveStore(store);
+
+      return res.json({
+        ok: true,
+        guildId,
+        typeKey,
+        settings: currentGuildCfg.ticketSettings.types[typeKey],
+        types: currentGuildCfg.ticketSettings.types,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.get('/api/tickets/transcripts', (req, res) => {
+    try {
+      const store = loadStore() || {};
+      const transcripts = store.ticketTranscripts || {};
+      const items = Object.entries(transcripts)
+        .map(([id, t]) => ({
+          id: String(t?.id || id),
+          number: t?.number ?? id,
+          typeLabel: t?.typeLabel || t?.type || 'تذكرة',
+          ownerTag: t?.ownerTag || t?.ownerId || '',
+          claimedTag: t?.claimedTag || t?.claimedBy || '',
+          closedByTag: t?.closedByTag || t?.closedBy || '',
+          messagesCount: Array.isArray(t?.messages) ? t.messages.length : 0,
+          savedAt: t?.savedAt || t?.closedAt || '',
+        }))
+        .sort((a, b) => Number(b.number || 0) - Number(a.number || 0))
+        .slice(0, 100);
+
+      return res.json({ ok: true, items });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
   });
 
   app.get('/api/overview', async (req, res) => {
