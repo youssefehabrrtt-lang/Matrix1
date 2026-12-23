@@ -429,7 +429,7 @@ async function findGuildMemberByQuery(guild, query, fetchedCacheRef) {
   const cleaned = String(query || '').trim();
   if (!cleaned) return null;
 
-  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) \vert{}\vert{} cleaned.match(/^(\d{15,22})$/);
+  const idMatch = cleaned.match(/^<@!?(\d{15,22})>$/) || cleaned.match(/^(\d{15,22})$/);
   if (idMatch) {
     return (
       guild.members.cache.get(idMatch[1]) ||
@@ -728,3 +728,75 @@ async function handleBuildUnbuild(interaction, guild) {
   const store = loadStore() || {};
   const snapshot = store.buildSnapshots?.[guild.id];
   if (!snapshot) {
+    return interaction.editReply({
+      content: 'ℹ️ لا يوجد سجل عناصر محفوظة من `/build run` لهذا السيرفر.',
+    });
+  }
+
+  let deletedChannels = 0;
+  let deletedCategories = 0;
+  let deletedRoles = 0;
+  let failedCount = 0;
+
+  for (const chId of [...(snapshot.channelIds || [])].reverse()) {
+    const ch = await guild.channels.fetch(chId).catch(() => null);
+    if (!ch) continue;
+    try {
+      await ch.delete('تراجع عبر /build unbuild');
+      deletedChannels++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  for (const catId of [...(snapshot.categoryIds || [])].reverse()) {
+    const cat = await guild.channels.fetch(catId).catch(() => null);
+    if (!cat) continue;
+    try {
+      await cat.delete('تراجع عبر /build unbuild');
+      deletedCategories++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  for (const roleId of [...(snapshot.roleIds || [])].reverse()) {
+    const role = await guild.roles.fetch(roleId).catch(() => null);
+    if (!role) continue;
+    if (!role.editable || role.managed) {
+      failedCount++;
+      continue;
+    }
+    try {
+      await role.delete('تراجع عبر /build unbuild');
+      deletedRoles++;
+    } catch {
+      failedCount++;
+    }
+  }
+
+  delete store.buildSnapshots[guild.id];
+  if (store.guildConfigs?.[guild.id]) {
+    store.guildConfigs[guild.id] = {
+      ...store.guildConfigs[guild.id],
+      roleIds: {},
+      unbuiltAt: new Date().toISOString(),
+    };
+  }
+  saveStore(store);
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe67e22)
+    .setDescription(
+      [
+        '# 🧹 تم تنفيذ /build unbuild',
+        `## رومات محذوفة: ${deletedChannels} | كاتيجوريز: ${deletedCategories} | رولات: ${deletedRoles}`,
+        failedCount ? `• عناصر تعذّر حذفها أو غير قابلة للإدارة: ${failedCount}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    );
+
+  if (process.env.BANNER_URL) embed.setImage(process.env.BANNER_URL);
+  await interaction.editReply({ embeds: [embed] });
+}
