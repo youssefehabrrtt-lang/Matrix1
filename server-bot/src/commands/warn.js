@@ -23,12 +23,6 @@ export const data = new SlashCommandBuilder()
       .setName('reason')
       .setDescription('سبب الإنذار')
       .setRequired(true)
-  )
-  .addBooleanOption((opt) =>
-    opt
-      .setName('dm_only')
-      .setDescription('إرسال الإنذار على الخاص فقط بدون إرساله لروم اللوج')
-      .setRequired(false)
   );
 
 export async function execute(interaction) {
@@ -41,7 +35,6 @@ export async function execute(interaction) {
 
   const targetUser = interaction.options.getUser('user', true);
   const reason = interaction.options.getString('reason', true);
-  const dmOnly = interaction.options.getBoolean('dm_only') ?? false;
   const moderator = interaction.user;
 
   if (targetUser.bot) {
@@ -102,33 +95,33 @@ export async function execute(interaction) {
     dmDelivered = false;
   }
 
-  let logSent = false;
-  if (!dmOnly) {
-    const logChannelId = store.guildConfigs?.[interaction.guildId]?.warnLogChannelId;
-    if (logChannelId) {
-      const logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
-      if (logChannel?.isTextBased()) {
-        const logEmbed = new EmbedBuilder()
-          .setColor(WARN_ACCENT)
-          .setDescription(
-            [
-              '# 🚨 سجل إنذار رسمي',
-              '',
-              `## العضو: ${targetUser}`,
-              '## القانون يطبق على الكل',
-              `• **المعرف:** \`${targetUser.id}\``,
-              `• **المشرف:** ${moderator}`,
-              `• **السبب:** ${reason}`,
-              `• **إجمالي الإنذارات:** \`${totalWarnings}\``,
-              `• **الرسالة الخاصة:** ${dmDelivered ? 'تم الإرسال' : 'تعذر الإرسال'}`,
-            ].join('\n')
-          )
-          .setTimestamp();
+  let logStatus = 'غير مضبوط';
+  const logChannelId = store.guildConfigs?.[interaction.guildId]?.warnLogChannelId;
+  if (logChannelId) {
+    const logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
+    if (logChannel?.isTextBased()) {
+      const logEmbed = new EmbedBuilder()
+        .setColor(WARN_ACCENT)
+        .setDescription(
+          [
+            '# 🚨 سجل إنذار رسمي',
+            '',
+            `## العضو: ${targetUser}`,
+            '## القانون يطبق على الكل',
+            `• **المعرف:** \`${targetUser.id}\``,
+            `• **المشرف:** ${moderator}`,
+            `• **السبب:** ${reason}`,
+            `• **إجمالي الإنذارات:** \`${totalWarnings}\``,
+            `• **الرسالة الخاصة:** ${dmDelivered ? 'تم الإرسال' : 'تعذر الإرسال'}`,
+          ].join('\n')
+        )
+        .setTimestamp();
 
-        if (process.env.BANNER_URL) logEmbed.setImage(process.env.BANNER_URL);
-        const sent = await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
-        if (sent) logSent = true;
-      }
+      if (process.env.BANNER_URL) logEmbed.setImage(process.env.BANNER_URL);
+      const sent = await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
+      logStatus = sent ? 'تم الإرسال' : 'تعذر الإرسال (تحقق من صلاحيات الروم)';
+    } else {
+      logStatus = 'تعذر الوصول للروم';
     }
   }
 
@@ -143,7 +136,7 @@ export async function execute(interaction) {
         `• **إجمالي الإنذارات:** \`${totalWarnings}\``,
         `• **السبب:** ${reason}`,
         `• **الخاص:** ${dmDelivered ? 'تم الإرسال' : 'تعذر الإرسال'}`,
-        `• **روم اللوج:** ${dmOnly ? 'تم التخطي (خاص فقط)' : logSent ? 'تم الإرسال' : 'غير مضبوط'}`,
+        `• **روم اللوج:** ${logStatus}`,
       ].join('\n')
     )
     .setTimestamp();
