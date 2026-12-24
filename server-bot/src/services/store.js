@@ -12,6 +12,7 @@ const defaultData = {
   voiceControl: {},
   buildSnapshots: {},
   warnings: {},
+  bans: {},
   softWarnings: {},
   antiRaid: {
     enabled: true,
@@ -79,6 +80,10 @@ export function loadStore() {
       parsed?.warnings && typeof parsed.warnings === 'object'
         ? parsed.warnings
         : {},
+    bans:
+      parsed?.bans && typeof parsed.bans === 'object'
+        ? parsed.bans
+        : {},
     softWarnings:
       parsed?.softWarnings && typeof parsed.softWarnings === 'object'
         ? parsed.softWarnings
@@ -112,6 +117,23 @@ export function getUserWarnings(guildId, userId) {
   const store = loadStore();
   return Array.isArray(store.warnings?.[guildId]?.[userId])
     ? store.warnings[guildId][userId]
+    : [];
+}
+
+export function addBanRecord(guildId, userId, entry) {
+  const store = loadStore();
+  store.bans ??= {};
+  store.bans[guildId] ??= {};
+  store.bans[guildId][userId] ??= [];
+  store.bans[guildId][userId].push(entry);
+  saveStore(store);
+  return store.bans[guildId][userId];
+}
+
+export function getUserBans(guildId, userId) {
+  const store = loadStore();
+  return Array.isArray(store.bans?.[guildId]?.[userId])
+    ? store.bans[guildId][userId]
     : [];
 }
 
