@@ -1,9 +1,21 @@
+const VOICE_SECONDS_PER_HOUR = 3600;
+
 export class VoiceTracker {
   constructor(pointsService, options = {}) {
     this.pointsService = pointsService;
-    this.dailyVoiceCapPoints = Number(options.dailyVoiceCapPoints ?? 12);
-    this.flushIntervalMs = Number(options.flushIntervalMs ?? 60_000);
-    this.pointsPerMinute = Number(options.pointsPerMinute ?? 0.2);
+    this.dailyVoiceCapPoints = Math.max(
+      0,
+      Math.trunc(Number(options.dailyVoiceCapPoints ?? 12))
+    );
+    this.flushIntervalMs = Math.max(
+      1000,
+      Math.trunc(Number(options.flushIntervalMs ?? 60_000))
+    );
+    this.voiceSecondsPerPoint = Math.max(
+      1,
+      Math.trunc(Number(options.voiceSecondsPerPoint ?? VOICE_SECONDS_PER_HOUR)) ||
+        VOICE_SECONDS_PER_HOUR
+    );
     this.onPointsAwarded = null;
 
     this.sessions = new Map(); // key: `${guildId}:${userId}` -> { guildId, userId, lastTickAt }
@@ -107,36 +119,40 @@ export class VoiceTracker {
 
     await runTx(async (tx) => {
       const row = await tx.getOrCreateUserPoints(guildId, userId);
-      const totalSeconds = Number(row?.voice_seconds_acc || 0) + elapsedSeconds;
+      const prevAcc = Math.max(0, Math.trunc(Number(row?.voice_seconds_acc || 0)));
+      const totalSeconds = prevAcc + elapsedSeconds;
 
-      const fullMinutes = Math.floor(totalSeconds / 60);
-      const remainderSeconds = totalSeconds % 60;
-      await tx.updateVoiceAcc(guildId, userId, remainderSeconds);
+      const completedHours = Math.floor(totalSeconds / this.voiceSecondsPerPoint);
+      const remainderSeconds = totalSeconds % this.voiceSecondsPerPoint;
 
-      if (fullMinutes <= 0) return;
+      let awardedPoints = completedHours;
 
-      const rawEarned = Number((fullMinutes * this.pointsPerMinute).toFixed(2));
-      if (rawEarned <= 0) return;
+      if (awardedPoints > 0 && this.dailyVoiceCapPoints > 0) {
+        const todayEarned = Math.max(
+          0,
+          Math.trunc(
+            Number((await tx.getTodayPointsBySource(guildId, userId, 'voice_hour')) || 0)
+          )
+        );
+        const remainingCap = Math.max(0, this.dailyVoiceCapPoints - todayEarned);
+        awardedPoints = Math.min(awardedPoints, remainingCap);
+      }
 
-      const todayEarned = Number(
-        (await tx.getTodayPointsBySource(guildId, userId, 'voice_hour')) || 0
-      );
-      const remainingCap = Math.max(
-        0,
-        Number((this.dailyVoiceCapPoints - todayEarned).toFixed(2))
-      );
-      const earned = Math.min(rawEarned, remainingCap);
+      // حفظ الثواني غير المصروفة (الباقي + أي ساعات أوقفها السقف اليومي)
+      const uncreditedHours = completedHours - awardedPoints;
+      const nextAcc = remainderSeconds + uncreditedHours * this.voiceSecondsPerPoint;
+      await tx.updateVoiceAcc(guildId, userId, nextAcc);
 
-      if (earned <= 0) return;
+      if (awardedPoints <= 0) return;
 
-      await tx.incrementBalance(guildId, userId, earned);
+      await tx.incrementBalance(guildId, userId, awardedPoints);
       await tx.insertTransaction({
         guildId,
         userId,
-        delta: earned,
+        delta: awardedPoints,
         source: 'voice_hour',
         referenceId: `voice:${guildId}:${userId}:${now}`,
-        reason: `Voice activity (${fullMinutes}m)`,
+        reason: `Voice activity (${completedHours}h)`,
       });
 
       const updated = await tx.getOrCreateUserPoints(guildId, userId);
@@ -144,10 +160,10 @@ export class VoiceTracker {
       awardedPayload = {
         guildId,
         userId,
-        earned,
+        earned: awardedPoints,
         balance: updated?.balance ?? 0,
         source: 'voice_hour',
-        reason: `نشاط صوتي (${fullMinutes} دقيقة)`,
+        reason: `نشاط صوتي (${completedHours} ساعة كاملة)`,
       };
     });
 
