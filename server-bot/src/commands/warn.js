@@ -4,7 +4,7 @@ import {
   EmbedBuilder,
   MessageFlags,
 } from 'discord.js';
-import { loadStore, saveStore } from '../services/store.js';
+import { loadStore, addWarningRecord } from '../services/store.js';
 
 const WARN_ACCENT = 0xe74c3c;
 
@@ -53,11 +53,6 @@ export async function execute(interaction) {
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-  const store = loadStore() || {};
-  store.warnings ??= {};
-  store.warnings[interaction.guildId] ??= {};
-  store.warnings[interaction.guildId][targetUser.id] ??= [];
-
   const warningEntry = {
     id: `warn_${Date.now()}`,
     moderatorId: moderator.id,
@@ -66,10 +61,8 @@ export async function execute(interaction) {
     createdAt: new Date().toISOString(),
   };
 
-  store.warnings[interaction.guildId][targetUser.id].push(warningEntry);
-  saveStore(store);
-
-  const totalWarnings = store.warnings[interaction.guildId][targetUser.id].length;
+  const userWarnings = addWarningRecord(interaction.guildId, targetUser.id, warningEntry);
+  const totalWarnings = userWarnings.length;
 
   const dmEmbed = new EmbedBuilder()
     .setColor(WARN_ACCENT)
@@ -96,6 +89,7 @@ export async function execute(interaction) {
   }
 
   let logStatus = 'غير مضبوط';
+  const store = loadStore() || {};
   const logChannelId = store.guildConfigs?.[interaction.guildId]?.warnLogChannelId;
   if (logChannelId) {
     const logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
