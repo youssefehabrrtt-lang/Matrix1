@@ -85,6 +85,7 @@ export async function execute(interaction) {
         '# 🚨 إنذار رسمي',
         '',
         `## السيرفر: ${interaction.guild.name}`,
+        '## القانون يطبق على الكل',
         `• **السبب:** ${reason}`,
         `• **إجمالي الإنذارات:** \`${totalWarnings}\``,
         `• **رقم الإنذار:** \`${warningEntry.id}\``,
@@ -114,6 +115,7 @@ export async function execute(interaction) {
               '# 🚨 سجل إنذار رسمي',
               '',
               `## العضو: ${targetUser}`,
+              '## القانون يطبق على الكل',
               `• **المعرف:** \`${targetUser.id}\``,
               `• **المشرف:** ${moderator}`,
               `• **السبب:** ${reason}`,
@@ -124,8 +126,8 @@ export async function execute(interaction) {
           .setTimestamp();
 
         if (process.env.BANNER_URL) logEmbed.setImage(process.env.BANNER_URL);
-        await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
-        logSent = true;
+        const sent = await logChannel.send({ embeds: [logEmbed] }).catch(() => null);
+        if (sent) logSent = true;
       }
     }
   }
@@ -137,6 +139,7 @@ export async function execute(interaction) {
         '# ✅ تم إصدار الإنذار',
         '',
         `## العضو: ${targetUser}`,
+        '## القانون يطبق على الكل',
         `• **إجمالي الإنذارات:** \`${totalWarnings}\``,
         `• **السبب:** ${reason}`,
         `• **الخاص:** ${dmDelivered ? 'تم الإرسال' : 'تعذر الإرسال'}`,
