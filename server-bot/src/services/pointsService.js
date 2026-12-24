@@ -28,45 +28,53 @@ export class PointsService {
   }
 
   async recordVoiceSeconds(guildId, userId, seconds, { dailyCapPoints = 12 } = {}) {
-    const numericSeconds = Number(seconds);
-    if (!guildId || !userId || !Number.isFinite(numericSeconds) || numericSeconds <= 0) {
+    const wholeSeconds = Math.floor(Number(seconds));
+    if (!guildId || !userId || !Number.isFinite(wholeSeconds) || wholeSeconds <= 0) {
       return { awarded: 0, balance: null, remainderSeconds: 0 };
     }
 
     return this.db.transaction(async (tx) => {
       const user = await tx.getOrCreateUserPoints(guildId, userId);
-      const totalSeconds = Math.max(0, toWholeNumber(user?.voice_seconds_acc) + numericSeconds);
-      let earnedPoints = Math.floor(totalSeconds / this.voiceSecondsPerPoint);
+      const prevAcc = Math.max(0, toWholeNumber(user?.voice_seconds_acc));
+      const totalSeconds = prevAcc + wholeSeconds;
+
+      const completedHours = Math.floor(totalSeconds / this.voiceSecondsPerPoint);
       const remainderSeconds = totalSeconds % this.voiceSecondsPerPoint;
 
-      await tx.updateVoiceAcc(guildId, userId, remainderSeconds);
-
-      let balance = Math.max(0, toWholeNumber(user?.balance));
+      let awardedPoints = completedHours;
       const cap = Math.max(0, toWholeNumber(dailyCapPoints));
 
-      if (earnedPoints > 0 && cap > 0) {
+      if (awardedPoints > 0 && cap > 0) {
         const todayPoints = Math.max(
           0,
           toWholeNumber(await tx.getTodayPointsBySource(guildId, userId, 'voice_hour'))
         );
         const remainingCap = Math.max(0, cap - todayPoints);
-        earnedPoints = Math.min(earnedPoints, remainingCap);
+        awardedPoints = Math.min(awardedPoints, remainingCap);
       }
 
-      if (earnedPoints > 0) {
-        await tx.incrementBalance(guildId, userId, earnedPoints);
-        balance += earnedPoints;
+      // احتفظ بالثواني غير المصروفة (الباقي + الساعات اللي وقفها السقف اليومي)
+      const uncreditedHours = completedHours - awardedPoints;
+      const nextAcc = remainderSeconds + uncreditedHours * this.voiceSecondsPerPoint;
+
+      await tx.updateVoiceAcc(guildId, userId, nextAcc);
+
+      let balance = Math.max(0, toWholeNumber(user?.balance));
+
+      if (awardedPoints > 0) {
+        await tx.incrementBalance(guildId, userId, awardedPoints);
+        balance += awardedPoints;
         await tx.insertTransaction({
           guildId,
           userId,
-          delta: earnedPoints,
+          delta: awardedPoints,
           source: 'voice_hour',
           referenceId: `voice:${guildId}:${userId}:${Date.now()}`,
-          reason: `اكتساب ${earnedPoints} نقطة من التواجد الصوتي (ساعة لكل نقطة)`,
+          reason: `اكتساب ${awardedPoints} نقطة من التواجد الصوتي (ساعة لكل نقطة)`,
         });
       }
 
-      return { awarded: earnedPoints, balance, remainderSeconds };
+      return { awarded: awardedPoints, balance, remainderSeconds: nextAcc };
     });
   }
 
@@ -140,6 +148,10 @@ export class PointsService {
 
       return { balance: nextBalance, delta: actualDelta, skipped: false };
     });
+  }
+
+  async getOrCreateUserPoints(guildId, userId) {
+    return this.db.getOrCreateUserPoints(guildId, userId);
   }
 
   async getBalance(guildId, userId) {
