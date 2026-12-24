@@ -1,4 +1,3 @@
-
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -97,6 +96,23 @@ export function loadStore() {
 export function saveStore(data) {
   const safeData = data && typeof data === 'object' ? data : structuredClone(defaultData);
   writeJsonAtomic(filePath, safeData);
+}
+
+export function addWarningRecord(guildId, userId, entry) {
+  const store = loadStore();
+  store.warnings ??= {};
+  store.warnings[guildId] ??= {};
+  store.warnings[guildId][userId] ??= [];
+  store.warnings[guildId][userId].push(entry);
+  saveStore(store);
+  return store.warnings[guildId][userId];
+}
+
+export function getUserWarnings(guildId, userId) {
+  const store = loadStore();
+  return Array.isArray(store.warnings?.[guildId]?.[userId])
+    ? store.warnings[guildId][userId]
+    : [];
 }
 
 export function getNextTicketNumber() {
