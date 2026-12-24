@@ -116,6 +116,12 @@ function roundPoints(value) {
   return Math.max(0, Number(n.toFixed(2)));
 }
 
+function enforceHourlyVoiceConfig(record) {
+  record.voice_unit_seconds = VOICE_SECONDS_PER_HOUR;
+  record.voice_points_per_unit = VOICE_POINTS_PER_HOUR;
+  return record;
+}
+
 function getStoreUserPoints(guildId, userId) {
   const store = loadStore() || {};
   store.pointsUsers ??= {};
@@ -128,7 +134,7 @@ function getStoreUserPoints(guildId, userId) {
     voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
     voice_points_per_unit: VOICE_POINTS_PER_HOUR,
   };
-  return store.pointsUsers[key];
+  return enforceHourlyVoiceConfig(store.pointsUsers[key]);
 }
 
 function getStoreLeaderboard(guildId, limit) {
@@ -162,6 +168,7 @@ async function applyStoreBalanceMutation({
     voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
     voice_points_per_unit: VOICE_POINTS_PER_HOUR,
   };
+  enforceHourlyVoiceConfig(store.pointsUsers[key]);
 
   const current = roundPoints(store.pointsUsers[key].balance);
   const deltaAmount = roundPoints(amount);
@@ -180,8 +187,6 @@ async function applyStoreBalanceMutation({
   }
 
   store.pointsUsers[key].balance = nextBalance;
-  store.pointsUsers[key].voice_unit_seconds = VOICE_SECONDS_PER_HOUR;
-  store.pointsUsers[key].voice_points_per_unit = VOICE_POINTS_PER_HOUR;
 
   store.pointTransactions.push({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -192,6 +197,7 @@ async function applyStoreBalanceMutation({
     reference_id: `admin:${interactionId}`,
     reason,
     voice_unit_seconds: VOICE_SECONDS_PER_HOUR,
+    voice_points_per_unit: VOICE_POINTS_PER_HOUR,
     created_at: new Date().toISOString(),
   });
 
@@ -241,7 +247,8 @@ export async function execute(interaction, context = {}) {
       .setDescription(
         `**العضو:** <@${targetUser.id}>\n` +
           `**الرصيد الحالي:** \`${balance}\` نقطة\n` +
-          `**وقت الصوت المحتسب:** \`${completedHours}\` ساعة و \`${remainingMinutes}\` دقيقة (1 نقطة لكل ساعة كاملة — تقييم التيكيت يقبل 0.5)`
+          `**وقت الصوت المحتسب:** \`${completedHours}\` ساعة و \`${remainingMinutes}\` دقيقة\n` +
+          `-# نظام الفويس: \`1\` نقطة لكل ساعة كاملة (60 دقيقة) بدون أجزاء`
       )
       .setTimestamp();
 
