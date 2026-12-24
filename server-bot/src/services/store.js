@@ -1,3 +1,4 @@
+
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,6 +12,7 @@ const defaultData = {
   guildConfigs: {},
   voiceControl: {},
   buildSnapshots: {},
+  warnings: {},
   softWarnings: {},
   antiRaid: {
     enabled: true,
@@ -73,6 +75,10 @@ export function loadStore() {
     buildSnapshots:
       parsed?.buildSnapshots && typeof parsed.buildSnapshots === 'object'
         ? parsed.buildSnapshots
+        : {},
+    warnings:
+      parsed?.warnings && typeof parsed.warnings === 'object'
+        ? parsed.warnings
         : {},
     softWarnings:
       parsed?.softWarnings && typeof parsed.softWarnings === 'object'
